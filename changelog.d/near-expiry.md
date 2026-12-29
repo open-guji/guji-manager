@@ -1,2 +1,0 @@
-- PATCH（12-28）：`guji policy near` 显示暂归一组的到期日与出处（读 cv `config/provisional_expiry.json`），过期才列提醒；旧版 cv 没有这个文件时照常出结果，写「没登记到期日」。
-- PATCH（12-28）：`book_policy.behavior` 按书缓存（表没换就不重算），`guji policy near --all` 恢复到每本约半分钟。

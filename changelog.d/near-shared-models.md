@@ -1,1 +1,0 @@
-- PATCH（12-28，形近字线）：配合 cv 0.12.53，相同配置收进系列组：组配置顶层 `shared_models: <N>` 带组共用模型，拉取时一并核在不在，`guji policy near` 也认；文意提示词的书名由 `book_title` 自动填后，体检、待审统计、落库缺件码不再把「没有 `book_prompt.json`」当缺件（钉更早 cv 的册照旧算缺）。

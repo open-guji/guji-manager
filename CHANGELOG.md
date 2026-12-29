@@ -2,6 +2,26 @@
 
 版本号规矩见 `doc/版本号规矩.md`（2026-11-03 起，同 open-guji-cv）。本文件记录**全部**版本（含 PATCH）；动代码的 PR 投 `dev`，在 `changelog.d/<PR号>.md` 加一个片段（写明档位，见 `changelog.d/README.md`），不直接改本文件；切 rc 时跑 `scripts/changelog_collect.py --write` 并入 `## [未发版]
 
+## [0.8.215] - 2026-12-29
+
+- PATCH（12-29，切分线，SCADA；只改列闸口径）：`seg check` 的「字块格高离群」不再计整理本字已证实的格（只留提示，入 main 前的闸不豁免；343 格里 150 格，看图 36 格 35 格切得对）；新子因「末格框线少一格」（`TAILF`）：末格只框住版框线、其余格全满而整理本说末格有字，要配 cv 含 #3030 的版本才报（#2537）。
+- PATCH（12-29，GM）：cv v0.12.54 从 v0.12.51 单切、不带 0.12.53 的书名自动取，书名提示词检查不再按版本号大小把它当成带（`book_prompt.WITHOUT_TITLE_FALLBACK`）。
+- PATCH（12-29，R2 搬 GitHub）：新命令 `guji mirror status|sync [--ws 书] [--execute]`，语料库、模型的版本自动同步到私有仓库 open-guji-core/guji-corpus、guji-models（一个版本一个提交，每个工作区一条分支，main 上 `versions.tsv`、`sha-index.tsv` 记账；仓库地址只在 `ops/github_mirror.py` 的 `REPOS`，`GUJI_GITHUB_MIRROR=0` 关）。`guji db push`（main 分支）、`guji model|font|corpus upload --execute` 之后自动调，**只是旁路**：失败只警告、记进 `~/.cache/guji-github-mirror/pending.json`，不影响 R2 发布和 push；`status` 列出漏了哪版，`sync --execute` 补推。读取侧回退在 cv（R2 缺文件时去副本取）。
+- 挂卡取框加页图校验（来信 #103）：框所用页图和书文 cord 该页、本机现行页图不是同一版就不写框并报出来（`review/item_frame.image_mismatch`，land／pending add／item_reframe 共用）。卡照开，换页后用 item_reframe 补框。要比书文一侧需配 `GUJI_BOOK_TEXT`。
+- 专名匹配：「地名＋侯」指具体某人时标官名（原标人名的自动改，结果带 retag）；「国名＋諡＋侯」仍标人名。
+- 专名匹配（`tools/dianjiao/entity_match`）：`--era` 时代窗、邦名优先朝代条、汉郡国挂法、服䖍→虔（来信 #111）。
+- PATCH（12-28，GM）：交单前对版预检多核一条：中心库 `books/<册>.yaml` 写了 `groups:`、而目标 cv 不许（0.12.55 起）就拒交，不用等执行机拉库后才停（#32768/#32769）。试新分组走实验分支改 `config/book_defaults.yaml`。
+- MINOR（12-28，形近字线，用户点选「关掉这一批」）：关卡依据加点名批例外 `config/batch_close_ok.tsv`：用户明确同意连单一起关的 AI 批，逐格核过（书文现字＝裁定字、没有任何非 AI 意见、卡在批准之前开）才可关；只认批名全等，别的批照旧。
+- PATCH（12-28，形近字线）：点名批关单例外（账校准登记表机制 `batch_close_ok`）的覆盖对象可加「清单=文件名」（`tools/dianjiao/ai_hold/batch_close_ids/`），只关清单里的单；清单读不到就一张都不关。登记 EX-114：用户在看图页确认的 837 张复审单（漢書、宋書 並絶統）。
+- PATCH（12-28）：`guji policy near` 显示暂归一组的到期日与出处（读 cv `config/provisional_expiry.json`），过期才列提醒；旧版 cv 没有这个文件时照常出结果，写「没登记到期日」。
+- PATCH（12-28）：`book_policy.behavior` 按书缓存（表没换就不重算），`guji policy near --all` 恢复到每本约半分钟。
+- PATCH（12-28，形近字线）：文意多数票授权组加 59 对异义字（随 cv v0.12.55 登记表补登；旧 cv 上不起作用）；古书常互借的 9 对只登记、不授权。拒收未授权组的提示改成现行规矩。
+- 测试与授权例外表跟随 cv v0.12.52 的形近字登记表（補𥙷、侯𠋫 不算异体，㐲伏、㨂揀 算异义，千干 不看图定字）
+- PATCH（12-28，形近字线）：配合 cv 0.12.53，相同配置收进系列组：组配置顶层 `shared_models: <N>` 带组共用模型，拉取时一并核在不在，`guji policy near` 也认；文意提示词的书名由 `book_title` 自动填后，体检、待审统计、落库缺件码不再把「没有 `book_prompt.json`」当缺件（钉更早 cv 的册照旧算缺）。
+- MINOR（12-28，形近字线，用户点选）：书性质 `carve.single_form`（用户看图确认本书只有一种写法的字，漢書、宋書各 30 字）→ 行为 `near.single_form`；`book_policy.single_form_ok` 判一格（整理本字、库首位都是它才算），`guji policy near` 的判法里会写明。书文等字组定稿后再落。
+- PATCH（12-29，切分线，SCADA ILK-11「夹注未决」；只改筛查口径，不改产物）：`seg check` 的 JZN（夹注两半宽比 <0.6）接上参校字证实，与 cv `half_width` 同一判据：两半的参校字都在各自字形匹配前 3 名、上下邻格无反证的，是窄字挨宽字，降成「格高·参校证实」提示，不再算需钉子。三史 103 册现行包重算 786 列 → 314 列；豁免的抽 69 格看图全对。中缝切进字里的（教｜便）对不上参校字，照报。没有 align_ref／glyph_match 的包不豁免。
+- PATCH（12-28，形近字线）：条目册号带前导零（宋書「022」「004」）时，对账读书文、查现行包按各种册号写法都试一遍；原来「004」试不到「04」、「022」读不到「22.char.json」，整册的卡被误报「夹注 AI 闸挡下」。
+
 ## [0.8.214] - 2026-12-28
 
 > 发版说明：从 v0.8.213 起只摘签过的提交（cherry-pick -x）。解决汉书三批书名／补依据／整簇卡在 0.8.213 上关不掉（来信 #162），并带人裁出处历史行放过。cv 要求不变。对账时请把 GUJI_WORKSPACE 指到工作区目录、身份账拉齐（`guji db pull --only feedback/uid/`），否则对包核读不到格。
@@ -186,7 +206,6 @@ gm4_monitor：CLOSED_WITHOUT_DECISION 把同册＋u 已两次认不出收卡的�
 - 账校准登记表加脉经 1 册 u1622（14:9:16b 摇）：用户认不出留现字待审，与停落名单-u 同行（MJ）。
 - 停落名单-u 加脉经 1 册 u1622（14:9:16b 摇）：用户先点认不出、后点图形，按 GM3 认不出口径留现字待审，防收单自动落 □（MJ）。
 - PATCH（12-28，形近字线）：形近字解析器 `guji policy near` 认册配置列表的加减写法 `{"+": [甲], "-": [乙]}`：值按下层列表加减，出处写「下层＋本层」，不再当整键盖掉报警。`guji db pull` 按书 `groups.model: [<组>@<版>]` 拉组共用模型并查有没有那一套，缺了报错；新增 `guji config-group publish-models` 出一套组共用模型。没用新写法、没点名的书行为不变。配 cv 未发版的组共用模型与加减写法。
-- PATCH（12-28）：`guji policy near` 显示暂归一组的到期日与出处（读 cv `config/provisional_expiry.json`），过期才列提醒；旧版 cv 没有这个文件时照常出结果，写「没登记到期日」。
 - PATCH（12-28）：未／末、刺／剌 不凭文意放的规则补到写入闸（`release_write_guard.check_event`，文意各通道），与多数票同一条（定义只留 `near_pairs.not_judged_reason` 一处）。此前两路文意（wenyi-batch）那条路没拦。例外：未／末 的待审原因是 `group_abstain`（字组模型跑过、分不清）时照常按文意放。人裁不受影响。
 - MINOR（12-28）：新增 `guji policy near <书> <字对…>`：一对字在某本书里最终怎么判、每个值出自哪层（全局登记表／系列／书／册）、缺什么、哪里被上层盖掉；`--all` 出全部登记字对一张表，`-w` 用本机书仓，缺省从中心库只读取配置。只读，不进产物指纹（`near_policy.py`）。
 - MINOR（12-28）：新增 `guji policy near-share`：同系列几本书各存一份的形近字模型（书性质 `near.shared_models`，现为文渊阁三史）内容不一致或有书缺时退出码 1。
@@ -907,6 +926,7 @@ review/reasons：三史（后汉书、三国志、汉书）形近护栏豁免五
 - `pack splice`：换图页（候选原图 sha 与底包不同）拼出的整册包，`_raw_index.json` 里这几页改成候选的原图 sha（后汉书29 128/139/140、三国志12 47/48 要用）。
 - 换图页撤停第三批：停落名单-页撤 17 行、换图待核.tsv 撤 12 行（三国志 10、汉书 19 页，CV0 看图后可撤表；保持停落：三国志 01:8、汉书 01:7、11:44–47、18:32 等）。
 - ai_hold 按 u 取包里的格：备选切法列（包里首格 slot=-1，和书文主切号差一格）一律停，不按号取邻格（CV4 1159）；等位置映射后再放开。
+- PATCH（12-28）：`guji policy near` 显示暂归一组的到期日与出处（读 cv `config/provisional_expiry.json`），过期才列提醒；旧版 cv 没有这个文件时照常出结果，写「没登记到期日」。
 
 ## [0.8.155] - 2026-12-25
 

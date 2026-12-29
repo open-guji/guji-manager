@@ -1,1 +1,0 @@
-- 挂卡取框加页图校验（来信 #103）：框所用页图和书文 cord 该页、本机现行页图不是同一版就不写框并报出来（`review/item_frame.image_mismatch`，land／pending add／item_reframe 共用）。卡照开，换页后用 item_reframe 补框。要比书文一侧需配 `GUJI_BOOK_TEXT`。
