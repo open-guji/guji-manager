@@ -443,6 +443,8 @@ def event_votes(db, ws: str, batches: list[str], include_ai: bool = False) -> li
         if r["u"] is None or not r["shape"]:
             drop("无 u 或无字", r)
             continue
+        from .review.latest_human import effective_value
+        r["shape"] = effective_value(r["shape"], r.get("pj"))    # 混用字组（己已巳…）书文落文意栏，不按刻形改回去（同上面读人裁的取法；12-29）
         if r.get("level") == "reader" and anon_self_confirmed(r):          # 同上
             drop("匿名读者自确认", r)
             continue
