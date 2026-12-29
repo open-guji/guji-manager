@@ -119,12 +119,12 @@ def test_gold_excluded_nonclick_table():
 def test_user_ruling_rows_counts_only_owner_non_posmismatch(monkeypatch):
     import sys, types
     import gm3_metrics_nightly as N
+    import guji_manager.human_prov  # noqa: F401  它导入时要读真的 decision_ai_gap；先导入好，下面的假模块才不会害它（单跑或换序会 ImportError）
     g = lambda u, why, tier="本人", ts="2026-12-01T00:00:00Z": {"u": u, "cell_key": f"01:1:1:{u}", "human": "王", "text": "玉", "why": why, "tier": tier, "ts": ts}
     fake = {"vols": {"01": {"tier_本人": 5, "gaps": [g(1, "diff_later_ai"), g(2, "diff_pos_mismatch"), g(3, "diff_other", "不明"), g(4, "diff_other")]}}}
     mod = types.ModuleType("guji_manager.decision_ai_gap")
     mod.human_census = lambda ws, root=None: fake
     mod.human_tier = lambda r: "本人"
-    mod.ANON_ALLOW = ("anon:sheldon",)   # human_prov 首次导入时从这里取；缺了就看哪条测试先跑
     monkeypatch.setitem(sys.modules, "guji_manager.decision_ai_gap", mod)
     dcm = types.ModuleType("guji_manager.decisions_client")
     dcm.DecisionsClient = lambda: None
