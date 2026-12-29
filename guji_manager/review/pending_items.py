@@ -617,12 +617,20 @@ class ItemStore:
 # ---- 重切后老条目 → 新格（pending remap） ----
 
 
+def _gone_shell(x: dict, cell_of_u) -> bool:
+    """格已不存在而非裁定关掉的空壳卡：resolved、doc.close_kind=cell_gone、有 u 且账里这个 u 查无现行格。三条缺一仍算占位。"""
+    doc = x.get("doc") or {}
+    return (x.get("state") == "resolved" and doc.get("review") == "nonruling" and doc.get("close_kind") == "cell_gone"
+            and x.get("u") is not None and cell_of_u(x["u"]) is None)
+
+
 def plan_remap(store: ItemStore, cell_of_u) -> dict:
     """按字格身份账反查：开着／撤下的带 u 条目，现行账里这个 u 已挂在别的格 → 要挪。
 
     ``cell_of_u(u) -> 格号(不带册前缀) | None``（None＝u 已作废／账里没有）。
     返回 {"move": [(条目, 新格)], "same": n, "no_u": [条目], "retired": [条目], "conflict": [(条目, 新格, 占位条目)]}。
-    resolved／closed 不动（人裁按 u 认，不靠条目的格号）。"""
+    resolved／closed 不动（人裁按 u 认，不靠条目的格号）。按「格已不存在」非裁定关掉、且它的 u 在账里确已没有现行格的旧卡不占位
+    （它不代表任何裁定，也没有格了；来信 #158／#159）。"""
     out: dict = {"move": [], "same": 0, "no_u": [], "retired": [], "conflict": [], "done": []}
     moving = {}
     for r in store.by_state("open", "withdrawn"):
@@ -641,7 +649,7 @@ def plan_remap(store: ItemStore, cell_of_u) -> dict:
             moving[r["id"]] = (r, new)
     for r, new in moving.values():
         holders = [x for x in store.items.values() if x["cell"] == new and x["state"] in ("open", "withdrawn", "resolved")
-                   and x["id"] != r["id"] and x["id"] not in moving]
+                   and x["id"] != r["id"] and x["id"] not in moving and not _gone_shell(x, cell_of_u)]
         if any(h.get("u") == r["u"] for h in holders):
             out["done"].append((r, new))              # 新格上已有同 u 的条目：只需撤掉老的
         elif holders:
