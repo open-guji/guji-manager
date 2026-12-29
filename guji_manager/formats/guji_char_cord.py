@@ -664,7 +664,8 @@ def from_pages_json(pj: dict, *, zi: dict | None = None, norm: dict | None = Non
                           **({"u": int(umap[_strip_book(c.get("a") or "")])}
                              if page_alt and umap.get(_strip_book(c.get("a") or "")) is not None else {}),
                           **({"id": c["id"]} if c.get("id") and uids is None else {}),
-                          **({"fr": fr_ix} if fr_ix is not None else {})})      # 框几何下标（见本页 frames，cv frame_detect）：校对页裁图时据此抹框线
+                          **({"fr": fr_ix} if fr_ix is not None else {}),      # 框几何下标（见本页 frames，cv frame_detect）：校对页裁图时据此抹框线
+                          **({"cut": copy.deepcopy(c["cut"])} if c.get("cut") else {})})   # 上下切缝折线（cv 切行的 seam，左上原点页坐标）：审阅卡画切缝、调整切分的起点
             rep["boxed"] += 1
         marks = []
         for m in pjp.get("marks", []):

@@ -211,6 +211,19 @@ def from_cv_products(store: ProductStore, book: str, page: int, meta: dict,
             if c.quad_page:
                 quad_by_key[(col.col, c.slot, c.sub or "")] = c.quad_page
 
+    # 切缝折线（cv row_segment 的 seam_top／seam_bottom）→ 左上原点页坐标，进字框 `cut`／cord `cells[].cut`（12-29 审阅卡显示与调整切分）
+    from .cut_lines import cell_cut, page_mappers
+    cut_by_key: dict[tuple[int, int, str], dict] = {}
+    if any(getattr(c, "seam_top", None) or getattr(c, "seam_bottom", None) for col in cells.columns for c in col.cells):
+        mappers, _ = page_mappers(store, book, key)
+        for col in cells.columns:
+            mp = mappers.get(col.col)
+            for c in col.cells:
+                if c.kind != "blank":
+                    cu = cell_cut(c, mp, W)
+                    if cu:
+                        cut_by_key[(col.col, c.slot, c.sub or "")] = cu
+
     def cell_box(col: int, slot: int, sub: str | None):
         q = quad_by_key.get((col, slot, sub or ""))
         return tr_bbox_to_xywh(quad_bounds(q), W) if q else None
@@ -327,6 +340,8 @@ def from_cv_products(store: ProductStore, book: str, page: int, meta: dict,
                  "method": method, "review": review, "conf": None, "channel": s.channel}
             if s.id in fr_by_id:
                 g["fr"] = fr_by_id[s.id]
+            if (cn, s.slot, s.sub or "") in cut_by_key:
+                g["cut"] = cut_by_key[(cn, s.slot, s.sub or "")]
             if cands.get(s.id):
                 g["cand"] = {k: cands[s.id][k] for k in ("lib", "ocr", "rare", "ref") if k in cands[s.id]}
             if box and s.id not in box_by_id:

@@ -250,8 +250,19 @@ def remap_geometry(page: dict, src: dict, dst: dict) -> int:
             return None
         return [x0, y0, x1 - x0, y1 - y0]
 
+    def mp(pt):
+        x, y = map_box([pt[0], pt[1], 1, 1], src, dst, as_int=False)[:2]
+        return [round(min(W, max(0, x)), 1), round(min(H, max(0, y)), 1)]
+
     for g in page.get("glyphs", []):
         g["box"] = mb(g.get("box"))
+        if g.get("cut"):                # 切缝折线（cut_lines）跟着搬；搬完 x 不再严格递增就丢掉（网站退回画框）
+            cu = {k: [mp(p) for p in g["cut"].get(k) or []] for k in ("t", "b")}
+            ok = all(len(v) >= 2 and all(b[0] > a[0] for a, b in zip(v, v[1:])) for v in cu.values())
+            if ok and g["box"]:
+                g["cut"] = cu
+            else:
+                g.pop("cut", None)
     for m in page.get("marks", []):
         if m.get("box"):
             m["box"] = mb(m["box"])
