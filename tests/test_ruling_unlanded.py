@@ -71,3 +71,31 @@ def test_origin_only_owner_clicks():
     assert origin_problem("ws", row(channel=""))                               # 老格式没记通道
     assert origin_problem("ws", row(by="user-authorized/AGY", source="user_authorized_promote"))   # 代写的自称授权
     assert origin_problem("ws", row(channel="web_vote", by="member:someone"))  # 别的会员的网站票
+
+
+def test_retired_cells_followed_before_comparing():
+    """QTW 12-29 全唐文 22 格的几种误报：并格后旧裁定被重裁取代、重复半叶退号但原位页已是裁定字、退号换了 u、混用字组。"""
+    def page(n, *cells):
+        return {"page": n, "columns": [{"cells": [{"a": f"{n}:{i + 1}:1", "u": u, "c": c} for i, (u, c) in enumerate(cells)]}]}
+    char = {"058": {"pages": [page(2, (136, "文")), page(5, (900, "大")), page(6, (7, "已"), (8, "已"))],
+                    "u_retired": [{"u": 137, "into": 136}, {"u": 50, "gone": True}, {"u": 60, "gone": True}, {"u": 70, "gone": True}]},
+            "059": {"pages": [page(181, (400, "戸"), (401, "今"))]}}
+    skips = {"058": {94: ("059", 181)}}
+    picks = latest([_d("w_old", 137, "乂", ts="2026-11-05T00:00:00Z", book="058"), _d("w_new", 136, "文", book="058"),
+                    {**_d("w_dup", 50, "戸", book="058"), "k": "058:94:1:1"},          # 原位页同位置已是「戸」
+                    {**_d("w_dup2", 60, "焞", book="058"), "k": "058:94:2:1"},         # 原位页同位置是别的字 → 报
+                    {**_d("w_renum", 70, "大", book="058"), "k": "058:5:1:1"},          # 同格换了 u，字已对
+                    _d("w_mixed", 7, "巳", book="058"), {**_d("w_ji", 8, "巳", book="058"), "reading": "己"}])
+    rows = compare(picks, char, {}, set(), skips=skips)
+    assert [(r["u"], r["kind"], r["got"]) for r in rows] == [(8, "differs", "已"), (60, "differs", "今")]
+    stopped = compare(picks, char, {}, set(), skips=skips, stopped=lambda v, p, u: "并列误标" if u == 401 else None)
+    assert [r["deferred"] for r in stopped] == ["", "停落名单：并列误标"]
+    assert compare(latest([{**_d("w_x", 50, "戸", book="058"), "k": "058:94:1:1"}]), char, {}, set(), skips={"058": {94: None}}) == []
+
+
+def test_retired_into_neighbour_checks_the_ruled_slot_too():
+    """史記 30 册：u70 并进 u69（第），裁定的「十」字在原格号那一格（u71）上，不算没落。"""
+    char = {"30": {"pages": [{"page": 2, "columns": [{"cells": [{"a": "2:7:9", "u": 69, "c": "第"}, {"a": "2:7:10", "u": 71, "c": "十"}]}]}],
+                   "u_retired": [{"u": 70, "into": 69}]}}
+    assert compare(latest([{**_d("w_1", 70, "十", book="30"), "k": "30:2:7:10"}]), char, {}, set()) == []
+    assert [r["u"] for r in compare(latest([{**_d("w_1", 70, "廿", book="30"), "k": "30:2:7:10"}]), char, {}, set())] == [70]

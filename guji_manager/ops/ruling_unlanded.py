@@ -24,6 +24,7 @@ import argparse
 import datetime as dt
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -31,7 +32,7 @@ from collections import Counter
 from pathlib import Path
 
 from ..card_state import _d1, q
-from ..review.latest_human import effective_value
+from ..review.latest_human import effective_value, same_mixed_group
 from .book_lack import fetch_book
 
 SRC = "ruling_unlanded@v1"
@@ -46,7 +47,8 @@ def decisions(db, ws: str, since: str = "") -> list[dict]:
     out: list[dict] = []
     ts, last = since, ""
     cols = ("SELECT id, book, u, kind, value, level, source, batch, ts, confirmed, "
-            "COALESCE(json_extract(extra, '$.reading'), json_extract(extra, '$._ev.p.reading')) AS reading "
+            "COALESCE(json_extract(extra, '$.reading'), json_extract(extra, '$._ev.p.reading')) AS reading, "
+            "COALESCE(json_extract(extra, '$._ev.target.key'), cell_key) AS k "
             "FROM text_decision WHERE ws = ? AND level IN ('human', 'reader') ")
     while True:
         if since:
@@ -79,38 +81,114 @@ def canon(mapping: dict, ch: str) -> str:
     return ch
 
 
+def addr_of(key: str) -> str:
+    """``013:2:5:5`` / ``2:5:5a`` → 页:列:格（去册段、去补零）；读不成＝""。"""
+    parts = str(key or "").split(":")
+    if len(parts) == 4:
+        parts = parts[1:]
+    if len(parts) != 3:
+        return ""
+    out = []
+    for p in parts:
+        m = re.match(r"^0*(\d+)([ab]?(?:\.\d+)?)$", p)
+        if not m:
+            return ""
+        out.append(m.group(1) + m.group(2))
+    return ":".join(out)
+
+
+def _index(ch: dict) -> dict:
+    cells, page_of, at = {}, {}, {}
+    for p in ch.get("pages") or []:
+        for col in p.get("columns") or []:
+            for c in col.get("cells") or []:
+                if isinstance(c.get("u"), int):
+                    cells[c["u"]] = c
+                    page_of[c["u"]] = p.get("page")
+                    if c.get("a"):
+                        at[addr_of(c["a"])] = c["u"]
+    into = {r["u"]: r["into"] for r in ch.get("u_retired") or [] if isinstance(r, dict) and r.get("into") is not None}
+    return {"cells": cells, "page_of": page_of, "at": at, "into": into}
+
+
+def locate(vol: str, u: int, key: str, idx: dict, skips: dict) -> tuple[str, int | None, str]:
+    """裁定的那一格现在在书文哪里 → (册, u, 情形)。情形："" ＝找到了；"gone"＝退号后找不到；"dup"＝在装订重复半叶上
+    （``text_skip_pages``，不出正文）而原位页没写或对不上，不算书文里的格。
+    顺序：本 u → 退号记录的并入去向 → 裁定时的格号（重复半叶按 ``dup_of`` 换到原位页同列同格）。"""
+    ix = idx.get(vol)
+    t, seen = u, set()
+    while t not in ix["cells"] and t in ix["into"] and t not in seen:
+        seen.add(t)
+        t = ix["into"][t]
+    if t in ix["cells"]:
+        return vol, t, ""
+    a = addr_of(key)
+    if not a:
+        return vol, None, "gone"
+    page, rest = a.split(":", 1)
+    sk = skips.get(vol) or {}
+    if int(page) in sk:
+        dup = sk[int(page)]
+        if dup and dup[0] in idx and idx[dup[0]] is not None:
+            t = idx[dup[0]]["at"].get(f"{dup[1]}:{rest}")
+            if t is not None:
+                return dup[0], t, ""
+        return vol, None, "dup"
+    t = ix["at"].get(a)
+    return (vol, t, "") if t is not None else (vol, None, "gone")
+
+
 def compare(picks: dict[tuple[str, int], dict], chars: dict[str, dict | None], codepoints: dict, known: set[tuple[str, int]],
-            deferred: dict[tuple[str, str], str] | None = None) -> list[dict]:
-    """``chars``＝{册: char.json 或 None（没出过书文，不查）}。返回未落清单；``deferred`` 非空的行是已知原因暂缓的。"""
-    out: list[dict] = []
-    for vol in sorted({v for v, _ in picks}):
-        ch = chars.get(vol)
-        if not ch:
+            deferred: dict[tuple[str, str], str] | None = None, skips: dict | None = None, stopped=None) -> list[dict]:
+    """``chars``＝{册: char.json 或 None（没出过书文，不查）}。返回未落清单；``deferred`` 非空的行是已知原因暂缓的。
+    ``skips``＝{册: {页: (原位册, 原位页) 或 None}}（重复半叶）；``stopped(册, 页, u)``＝停落名单的原因或空。
+
+    先把每条裁定找到它现在在书文里的那一格（:func:`locate`），同一格只看最新一条（并格、重裁后旧裁定作废），再比字。
+    字按 ``effective_value`` 取；裁定没带文意栏、而两个字同属一个混用字组（己已巳…）的不算（书文跟文意，从刻形判不出没落）。"""
+    skips = skips or {}
+    idx = {v: _index(ch) for v, ch in chars.items() if ch}
+
+    def has(cell: dict, want: str) -> bool:
+        got = cell.get("c") or ""
+        return got == want or cell.get("zi") == want or bool(got) and canon(codepoints, got) == canon(codepoints, want)
+    now: dict[tuple, tuple] = {}
+    for (v, u), r in picks.items():
+        if v not in idx or r.get("kind") != "confirm":
             continue
-        cells = {c["u"]: c for p in ch.get("pages") or [] for col in p.get("columns") or [] for c in col.get("cells") or []
-                 if isinstance(c.get("u"), int)}
-        into = {r["u"]: r["into"] for r in ch.get("u_retired") or [] if isinstance(r, dict) and r.get("into") is not None}
-        for (v, u), r in picks.items():
-            if v != vol or r.get("kind") != "confirm" or (v, u) in known:
+        vol, t, why = locate(v, u, r.get("k") or "", idx, skips)
+        if why == "dup":
+            continue
+        k = (vol, t) if t is not None else (v, f"gone:{u}")
+        # 退了号的：并入去向之外，裁定时格号那一格也算（并给邻格、整列重排时字在原格号上，史記 30 册 u70）
+        alt = idx[v]["at"].get(addr_of(r.get("k") or "")) if u not in idx[v]["cells"] else None
+        if k not in now or str(r["ts"]) > str(now[k][2]["ts"]):
+            now[k] = (v, u, r, vol, t, alt)
+    out: list[dict] = []
+    for v, u, r, vol, t, alt in sorted(now.values(), key=lambda x: (x[0], x[1])):
+        if (v, u) in known:
+            continue
+        want = effective_value(str(r.get("value") or ""), {"reading": r.get("reading")})   # 混用字组（己已巳…）书文落文意栏，不落刻形
+        if len(want) != 1 or want in "□〓▣":
+            continue
+        page = None
+        if t is None:
+            kind, got = "gone", ""
+        else:
+            cell = idx[vol]["cells"][t]
+            page = idx[vol]["page_of"].get(t)
+            got = cell.get("c") or ""
+            if has(cell, want) or (alt is not None and has(idx[v]["cells"][alt], want)):
                 continue
-            want = effective_value(str(r.get("value") or ""), {"reading": r.get("reading")})   # 混用字组（己已巳…）书文落文意栏，不落刻形
-            if len(want) != 1 or want in "□〓▣":
+            if got and not r.get("reading") and same_mixed_group(want, got):
                 continue
-            t, seen = u, set()
-            while t not in cells and t in into and t not in seen:
-                seen.add(t)
-                t = into[t]
-            cell = cells.get(t)
-            if cell is None:
-                kind, got = "gone", ""
-            else:
-                got = cell.get("c") or ""
-                if got == want or cell.get("zi") == want or (got and canon(codepoints, got) == canon(codepoints, want)):
-                    continue
-                kind = "blank" if got in ("", "□", "〓") else "differs"
-            why = next((deferred[k] for k in ((v, str(u)), (v, "*"), ("*", "*")) if k in deferred), "") if deferred else ""
-            out.append({"vol": vol, "u": u, "kind": kind, "want": want, "got": got, "id": str(r["id"]), "ts": str(r["ts"]), "deferred": why,
-                        "source": r.get("source") or "", "batch": r.get("batch") or "", "level": r.get("level")})
+            kind = "blank" if got in ("", "□", "〓") else "differs"
+        why = next((deferred[k] for k in ((v, str(u)), (v, "*"), ("*", "*")) if k in deferred), "") if deferred else ""
+        if not why and stopped and page is not None:
+            why = stopped(vol, page, t) or ""
+            why = f"停落名单：{why}" if why else ""
+        out.append({"vol": v, "u": u, "page": page, "kind": kind, "want": want, "got": got, "id": str(r["id"]), "ts": str(r["ts"]), "deferred": why,
+                    "now": f"{vol}:{idx[vol]['cells'][t].get('a')}" if t is not None and idx[vol]["cells"][t].get("a") else "",
+                    "source": r.get("source") or "", "batch": r.get("batch") or "", "level": r.get("level")})
     return out
 
 
@@ -181,6 +259,32 @@ def deferred_of(ws: str, path: Path = DEFERRED) -> dict[tuple[str, str], str]:
     return out
 
 
+def skip_table(wsdir: Path, vols) -> dict:
+    """册 yaml／书层 yaml 的 ``text_skip_pages`` → {册: {页: (原位册, 原位页) 或 None}}。``dup_of`` 形如 ``059:181-184``，页数一一对应才换算。"""
+    import yaml
+
+    from ..text_skip import KEY, _pages_of
+
+    def entries(p: Path) -> list:
+        if not p.is_file():
+            return []
+        d = yaml.safe_load(p.read_text(encoding="utf-8")) or {}
+        return d.get(KEY) or []
+    base = entries(wsdir / "config" / "book_defaults.yaml")
+    out: dict = {}
+    for v in vols:
+        for e in (entries(wsdir / "books" / f"{v}.yaml") or base):
+            try:
+                pages = _pages_of(e.get("pages"), str(v))
+                dvol, _, dpages = str(e.get("dup_of") or "").partition(":")
+                orig = _pages_of(dpages, str(v)) if dpages else []
+            except (SystemExit, AttributeError):
+                continue
+            for n, pg in enumerate(pages):
+                out.setdefault(v, {})[pg] = (dvol, orig[n]) if len(orig) == len(pages) else None
+    return out
+
+
 def codepoints_of(ws: str, work: Path) -> dict:
     """本书 ``config/codepoints.yaml`` 的归一表（只读拉单文件）；这部书没有这份配置＝空表。"""
     import yaml
@@ -189,16 +293,22 @@ def codepoints_of(ws: str, work: Path) -> dict:
     (wsdir / ".central.json").write_text(json.dumps({"ws": ws, "branch": "main"}), encoding="utf-8")
     (wsdir / "workspace.yaml").write_text(f"id: {ws}\n", encoding="utf-8")
     env = dict(os.environ, GUJI_DATA_HOME=str(work / "data"))
-    subprocess.run(["guji", "db", "pull", "-w", str(wsdir), "--only", "config/codepoints.yaml", "--no-rebuild"],
+    subprocess.run(["guji", "db", "pull", "-w", str(wsdir), "--only", "books/", "config/codepoints.yaml", "config/book_defaults.yaml", "--no-rebuild"],
                    capture_output=True, text=True, env=env, timeout=600, check=True)
     p = work / "data" / "main" / ws / "config" / "codepoints.yaml"
     return ((yaml.safe_load(p.read_text(encoding="utf-8")) or {}).get("codepoints") or {}) if p.is_file() else {}
 
 
 def check_ws(db, ws: str, work: Path, branch: str = "dev", since: str = "", book_id: str = "") -> list[dict]:
+    from .. import land_stop
     picks = latest(decisions(db, ws, since))
-    chars = {vol: fetch_book(book_id or ws, vol, "char", branch) for vol in {v for v, _ in picks}}
-    return mark_origin(db, ws, compare(picks, chars, codepoints_of(ws, work), known_us(ws), deferred_of(ws)))
+    codepoints = codepoints_of(ws, work)
+    vols = {v for v, _ in picks}
+    skips = skip_table(work / "data" / "main" / ws, vols)
+    vols |= {d[0] for t in skips.values() for d in t.values() if d}
+    chars = {vol: fetch_book(book_id or ws, vol, "char", branch) for vol in vols}
+    stopped = lambda vol, page, u: land_stop.check(ws, vol, page, u)      # noqa: E731
+    return mark_origin(db, ws, compare(picks, chars, codepoints, known_us(ws), deferred_of(ws), skips, stopped))
 
 
 def records(ws: str, rows: list[dict], ts: str, branch: str) -> list[dict]:
@@ -260,7 +370,7 @@ def main(argv=None) -> int:
         if a.out:
             out = Path(a.out)
             out.mkdir(parents=True, exist_ok=True)
-            cols = ("vol", "u", "kind", "want", "got", "source", "batch", "ts", "id", "deferred", "origin")
+            cols = ("vol", "u", "kind", "want", "got", "now", "source", "batch", "ts", "id", "deferred", "origin")
             with open(out / f"{ws}-unlanded.tsv", "w", encoding="utf-8") as f:
                 f.write("\t".join(cols) + "\n")
                 for r in sorted(rows, key=lambda r: (r["vol"], r["u"])):
