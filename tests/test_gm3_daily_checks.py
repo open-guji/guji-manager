@@ -124,6 +124,7 @@ def test_user_ruling_rows_counts_only_owner_non_posmismatch(monkeypatch):
     mod = types.ModuleType("guji_manager.decision_ai_gap")
     mod.human_census = lambda ws, root=None: fake
     mod.human_tier = lambda r: "本人"
+    mod.ANON_ALLOW = ("anon:sheldon",)   # human_prov 首次导入时从这里取；缺了就看哪条测试先跑
     monkeypatch.setitem(sys.modules, "guji_manager.decision_ai_gap", mod)
     dcm = types.ModuleType("guji_manager.decisions_client")
     dcm.DecisionsClient = lambda: None
