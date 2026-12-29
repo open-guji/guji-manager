@@ -165,7 +165,7 @@ def stuck_alert(state: dict, book: str, r: dict, n_alert: int = STUCK_ROUNDS) ->
 
 
 def one(book: str, skips: list[str], timeout: int, allow_1x: list[str] | None = None, event_ids: list[str] | None = None) -> dict:
-    cmd = ["guji", "land-web", book, "--apply"] + (["--from-batch", *event_ids] if event_ids else []) + (["--skip-vols", *skips] if skips else []) \
+    cmd = ["guji", "land-web", book, "--apply"] + (["--from-batch", *event_ids, "--guard-later-edit"] if event_ids else []) + (["--skip-vols", *skips] if skips else []) \
         + (["--allow-1x", *allow_1x, "--merge-1x"] if allow_1x else [])
     t0 = time.time()
     try:
@@ -232,12 +232,14 @@ def console_ids(book: str, days: int, now: dt.datetime) -> list[str]:
     db = _d1()
     since = (now - dt.timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%SZ")
     with tempfile.TemporaryDirectory(prefix="console_") as work:
-        return ru.recent_ids(ru.check_ws(db, ws_of(db, book), Path(work), since=since, book_id=book), now)
+        ws = ws_of(db, book)
+        return ru.recent_ids(ru.check_ws(db, ws, Path(work), since=since, book_id=book), now, skip_pages=ru.unsettled_pages(ws))
 
 
 def console_round(books: list[str], state: dict, skips: dict, allow_1x: dict, timeout: int, now: dt.datetime) -> list[str]:
     """控制台／点选页的人裁确认原先没有任何东西自动落进书文（来信 #198：汉书 24 格点了两天还是□）。
     每本每 ``LAND_WEB_CONSOLE_HOURS``（缺省 1）小时查一次，没落的走 ``land-web --from-batch``（落字的闸一个不少，写库锁照避）。
+    只补认得出是本人亲点的；书文现字不是□、裁定后那格动过的停下列清单；书文与现行包哪边对还没定的页跳过（CV0 12-29）。
     只看近 ``LAND_WEB_CONSOLE_DAYS``（缺省 3）天的裁定：更早的书文可能已被不留决定行的批量改字有意改过，不能自动翻回去。
     ``LAND_WEB_CONSOLE=1`` 才开。返回日志行。"""
     if os.environ.get("LAND_WEB_CONSOLE") != "1":

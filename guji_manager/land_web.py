@@ -918,6 +918,31 @@ def u_index(char: dict) -> dict[int, dict]:
 AUTO_COMMIT_RE = re.compile(r"land-web|网站票快道|网站人裁定字|collect|收单|swap|换包|重放|replay|merge", re.I)
 
 
+def later_edit(wt: Path, rel: str, u: int, since_iso: str, *, max_commits: int = 40) -> str:
+    """控制台自动补落用（CV0 12-29）：``since_iso``（裁定时刻）之后这一格在书文里改过没有。"" ＝查清了、没改过；否则是不落的原因。
+    和 ``manual_edit_since`` 不同：换包、批量改字都算改过；历史取不到、查不完也不落。"""
+    try:
+        _git(wt, "fetch", "-q", f"--shallow-since={since_iso}", "origin", "+refs/heads/dev:refs/remotes/origin/dev")
+        _git(wt, "fetch", "-q", "--deepen=1", "origin", "+refs/heads/dev:refs/remotes/origin/dev")
+        out = _git(wt, "log", f"--since={since_iso}", "--format=%H", "refs/remotes/origin/dev", "--", rel).split()
+    except Exception:  # noqa: BLE001
+        return "裁定后的书文历史取不到"
+    if len(out) > max_commits:
+        return "裁定后提交太多，查不完"
+
+    def cell_c(rev: str) -> str | None:
+        cell = u_index(json.loads(_git(wt, "show", f"{rev}:{rel}"))).get(int(u))
+        return None if cell is None else (cell.get("c") or "")
+    for h in out:
+        try:
+            new, old = cell_c(h), cell_c(h + "~1")
+        except Exception:  # noqa: BLE001
+            return "裁定后的书文历史取不到"
+        if new != old:
+            return f"裁定后书文改过这一格（{h[:10]}：{old or '无'}→{new or '无'}）"
+    return ""
+
+
 def manual_edit_since(wt: Path, rel: str, u: int, since_iso: str, to_char: str, *, max_commits: int = 40) -> dict | None:
     """**手改守卫**（SJ 12-20：史記 30 册 2:7:10 被 12-05 的旧网站票回落成「第」，覆盖了 SJ 后来手改对的「十」）：
     旧票（``since_iso`` 投的）落字前查 book-text dev 在这之后有没有人改过这一格（按 u）。有一个不是自动流程（land-web／收单／换包／重放）
@@ -1510,7 +1535,8 @@ def _run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vo
         reviewer: str = "sheldon", root: Path = Path.home() / "land-web", book_text_url: str | None = None,
         ws: str | None = None, from_batches: list[str] | None = None, allow_1x: bool | set[str] = False,
         merge_1x: bool = False, include_ai: bool = False,
-        skip_vols: set[str] | None = None, cell_votes: list[dict] | None = None, provenance: str | None = None) -> dict:
+        skip_vols: set[str] | None = None, cell_votes: list[dict] | None = None, provenance: str | None = None,
+        guard_later_edit: bool = False) -> dict:
     from .feedback import web_inbox
     from .textid import require_text_id
     if apply:
@@ -2090,6 +2116,12 @@ def _run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vo
                     slow[why.split("（")[0]] += 1
                     slow_rows.append((v.get("vol"), v.get("a"), v.get("item"), v.get("choice"), v.get("char"), why))
                     continue
+            if changed and guard_later_edit and v.get("_from_event") and (cell.get("c") or "") not in ("", "□", "〓"):
+                why = later_edit(wt, f"{bt_dir(text_id)}/{s}.char.json", int(v["u"]), iso(v["ts"]))
+                if why:
+                    slow["裁定后书文动过或查不清，不自动翻回"] += 1
+                    slow_rows.append((v.get("vol"), v.get("a"), v.get("item"), v.get("choice"), v.get("char"), why))
+                    continue
             if changed and v.get("_cell_file") and v.get("_cf_level") == "reader":     # 读者级点名只补事件、不改书文
                 slow["读者级点名只补事件，书文现字与票字不同，不落"] += 1
                 slow_rows.append((v.get("vol"), v.get("a"), v.get("item"), v.get("choice"), v.get("char"), "读者级点名只补事件，书文现字与票字不同，不落"))
@@ -2345,6 +2377,8 @@ def add_parser(sub) -> None:
     p.add_argument("--undo-pairs", action="store_true", help="已落字后的整簇撤销：被同一会员撤销的 pair 票，窄口全满足才改回落前字（缺省干跑，加 --apply 才写）")
     p.add_argument("--max-cells", type=int, default=20, help="--revert-file 每次最多格数（缺省 20）")
     p.add_argument("--provenance", help="提交信息出处（GUJI-n／evt_…）；--cell-file 落字必给（或点名表有「出处」列、或设 GUJI_PROVENANCE）")
+    p.add_argument("--guard-later-edit", action="store_true",
+                   help="配 --from-batch：书文现字不是□、裁定之后这格在书文里改过（换包、批量改字都算）或历史取不到的，不落、列清单（控制台自动补落用）")
     p.add_argument("--include-ai", action="store_true", help="配 --from-batch：AI 级（level=ai）confirm 也补落字（缺省只落人裁）")
     p.add_argument("--allow-1x", nargs="*", default=None, metavar="册",
                    help="1.x 册也落（改已发布文本：须用户点头；book-text 照常升 patch，do_book 对 1.x 要求人裁在账）；"
@@ -2869,7 +2903,7 @@ def cmd_land_web(a) -> int:
     res = run(a.text_id, apply=a.apply, items=set(a.items) if a.items else None, vols=set(a.vols) if a.vols else None,
               reviewer=a.reviewer, root=Path(a.root), ws=a.ws, from_batches=a.from_batches,
               allow_1x=False if a.allow_1x is None else (set(a.allow_1x) if a.allow_1x else True), merge_1x=a.merge_1x, include_ai=a.include_ai, cell_votes=_read_cells(a.cell_file), provenance=a.provenance,
-              skip_vols=set(a.skip_vols) if a.skip_vols else None)
+              skip_vols=set(a.skip_vols) if a.skip_vols else None, guard_later_edit=a.guard_later_edit)
     show = {k: v for k, v in res.items() if k != "plan"}
     print(json.dumps(show, ensure_ascii=False, indent=1))
     if a.apply and not a.from_batches:        # 字落完顺带把票上「字外的框」（fmt）落进标注层：识字与识格式各落各的（GM4 12-20）
