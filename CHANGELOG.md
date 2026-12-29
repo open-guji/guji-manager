@@ -5,6 +5,7 @@
 ## [Unreleased]
 
 - 新增 `ops/ruling_unlanded`（来信 #198）：数“用户裁定了、书文却不是那个字”的格（还是□／是别的字／格退号了），出看板指标 `BOOK.<ws>.ALL.RULING.UNLANDED_*` 与决定 id 清单；人核过的登 `tools/dianjiao/ai_hold/裁定未落已核.tsv`。只读。字按文意栏取（混用字组），每行核能否认定本人亲裁；停收、等字组的单列。
+- land-web 定时轮多一步控制台补落（来信 #198，`LAND_WEB_CONSOLE=1` 才开）：控制台／点选页近 3 天、超过一小时没进书文的本人裁定，每本每小时查一次，走 `land-web --from-batch --apply`。
 - 书文缺字检查（`ops/book_lack`）：切分里认出了字、书文那个位置没有格的页。`uid_book_diff` 每日多出三个指标 `UID.BOOK_LACK_CELLS`／`BOOK_LACK_PAGES`／`BOOK_FRAME_PAGES` 和 `-lack.tsv` 清单；标 main 入账后当场提示页号。只报不拦。（GM 12-29：三史现有 52 页、353 字，大多是标 main 之后没换包或只换了别的页）
 
 - `pending add --recheck` 也要带待审原因：没给 `--reason` 时，只有同格（或同 u）旧条目带着原因才放过；确实说不清要 `--allow-unknown --unknown-why`。旧条目的真原因不再被 unknown 盖掉。补开 □ 卡（`ops/open_blank_cards`）不再写 `stage_missing`（它意思是「管线缺件」），照实记 unknown，并带 `needs_human=false`、`recheck_origin=first_blank`（首发留□／补开、没人答过）。这两个字段只记不用，复审卡 AI 放行口径没变（GM 12-29）。

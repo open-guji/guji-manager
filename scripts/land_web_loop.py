@@ -26,6 +26,7 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -163,8 +164,8 @@ def stuck_alert(state: dict, book: str, r: dict, n_alert: int = STUCK_ROUNDS) ->
     return [f"⚠ [land-web 报警] 书 {book}：「{k}」连续跳过 {n} 轮，压着 {cur[k]} 张票（该册网站票落不了字）" for k, n in new.items() if n >= n_alert]
 
 
-def one(book: str, skips: list[str], timeout: int, allow_1x: list[str] | None = None) -> dict:
-    cmd = ["guji", "land-web", book, "--apply"] + (["--skip-vols", *skips] if skips else []) \
+def one(book: str, skips: list[str], timeout: int, allow_1x: list[str] | None = None, event_ids: list[str] | None = None) -> dict:
+    cmd = ["guji", "land-web", book, "--apply"] + (["--from-batch", *event_ids] if event_ids else []) + (["--skip-vols", *skips] if skips else []) \
         + (["--allow-1x", *allow_1x, "--merge-1x"] if allow_1x else [])
     t0 = time.time()
     try:
@@ -218,6 +219,50 @@ def sweep_after(book: str, r: dict, timeout: int = 900) -> dict | None:
     except ValueError:
         return {"status": "fail", "msg": p.stdout[-200:]}
     return {"status": "ok", "marked": d.get("marked"), "waiting": d.get("waiting")}
+
+
+#: --from-batch 一次带的决定 id 数（D1 单条语句参数上限 100）
+CONSOLE_CHUNK = 60
+
+
+def console_ids(book: str, days: int, now: dt.datetime) -> list[str]:
+    """近 ``days`` 天本人在网站票以外（控制台、点选页）裁定、超过一小时书文还没跟上的决定 id（``ops/ruling_unlanded``）。"""
+    from guji_manager.land_web import _d1, ws_of
+    from guji_manager.ops import ruling_unlanded as ru
+    db = _d1()
+    since = (now - dt.timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    with tempfile.TemporaryDirectory(prefix="console_") as work:
+        return ru.recent_ids(ru.check_ws(db, ws_of(db, book), Path(work), since=since, book_id=book), now)
+
+
+def console_round(books: list[str], state: dict, skips: dict, allow_1x: dict, timeout: int, now: dt.datetime) -> list[str]:
+    """控制台／点选页的人裁确认原先没有任何东西自动落进书文（来信 #198：汉书 24 格点了两天还是□）。
+    每本每 ``LAND_WEB_CONSOLE_HOURS``（缺省 1）小时查一次，没落的走 ``land-web --from-batch``（落字的闸一个不少，写库锁照避）。
+    只看近 ``LAND_WEB_CONSOLE_DAYS``（缺省 3）天的裁定：更早的书文可能已被不留决定行的批量改字有意改过，不能自动翻回去。
+    ``LAND_WEB_CONSOLE=1`` 才开。返回日志行。"""
+    if os.environ.get("LAND_WEB_CONSOLE") != "1":
+        return []
+    hours = float(os.environ.get("LAND_WEB_CONSOLE_HOURS") or 1)
+    days = int(os.environ.get("LAND_WEB_CONSOLE_DAYS") or 3)
+    extra = [b.strip() for b in os.environ.get("LAND_WEB_CONSOLE_BOOKS", "").split(",") if b.strip()]
+    log: list[str] = []
+    for book in dict.fromkeys([*books, *extra]):
+        st = state.setdefault("_console", {})
+        if not sweep_due(st.get(book), now, hours) or "*" in skips.get(book, []) or gate(book):
+            continue
+        try:
+            ids = console_ids(book, days, now)
+        except Exception as e:  # noqa: BLE001 —— 一本查不了不挡别的书，下轮再来
+            log.append(f"[console-land] {book} 查不了：{type(e).__name__}: {str(e)[:200]}")
+            continue
+        ok = True
+        for i in range(0, len(ids), CONSOLE_CHUNK):
+            r = one(book, skips.get(book, []), timeout, allow_1x.get(book), event_ids=ids[i:i + CONSOLE_CHUNK])
+            ok = ok and r.get("rc") == 0 and not r.get("retry")
+            log.append(f"[console-land] {book} {len(ids[i:i + CONSOLE_CHUNK])} 条：" + json.dumps(r, ensure_ascii=False))
+        if ok:
+            st[book] = now.isoformat()
+    return log
 
 
 def settle_after(book: str, r: dict) -> dict | None:
@@ -336,6 +381,12 @@ def main(argv=None) -> int:
                 state[b] = {"seq": cur[b], "full": now.isoformat(), "skips": sorted(skips.get(b, [])), **({"stop": stop_now} if stop_now is not None else {}), **({"hold_due": r["pair_hold_due"]} if r.get("pair_hold_due") else {}), **({"sweep": last_sweep} if last_sweep else {})}
                 sp.parent.mkdir(parents=True, exist_ok=True)
                 sp.write_text(json.dumps(state, ensure_ascii=False, indent=1), encoding="utf-8")
+        lines = console_round(forced or books, state, skips, allow_1x, a.timeout, dt.datetime.now(dt.timezone.utc))
+        for ln in lines:
+            print(ln, flush=True)
+        if state.get("_console"):
+            sp.parent.mkdir(parents=True, exist_ok=True)
+            sp.write_text(json.dumps(state, ensure_ascii=False, indent=1), encoding="utf-8")
         if a.once or time.time() + a.sleep > end:
             return 0
         time.sleep(a.sleep)
