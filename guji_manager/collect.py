@@ -2228,14 +2228,6 @@ def collect_book(a, ws: Path, book: str) -> dict:
                 os.environ["GUJI_ALLOW_LOST_HUMAN"] = had
 
 
-def _vol_never_published(vdir: Path, ch) -> bool:
-    """这本书在书文仓里（有 index.json），但这一册一个文件都没有。书都找不到时返回 False（照旧挡住，别把取仓失败当未首发）。"""
-    if not (vdir / "index.json").is_file():
-        return False
-    n = str(ch).lstrip("0")
-    return not any(p.name.split(".", 1)[0].lstrip("0") == n for p in vdir.iterdir() if p.is_file())
-
-
 def _collect_book_guarded(a, ws: Path, book: str) -> dict:
     try:
         res = _collect_book(a, ws, book)
@@ -2353,15 +2345,6 @@ def _collect_book(a, ws: Path, book: str) -> dict:
     wt = Path(a.worktree or (str(src) + "-collect")).resolve()
     child = bool(getattr(a, "child", False))       # 多册并行的子进程：父进程已取过 dev，各册各用一个 worktree／分支
     landed: dict[str, str] = {}
-    # 书文仓有这本书、但这一册从来没进过（还没首发）：没有书文可落，人裁已进账，首发时按账生成。照常往下推库。
-    # 原来当「挡住」返回，库就没推，缓存里留着没推的改动，之后每轮拉库也失败（朱楓林集第 2 册从 12-25 卡到 12-29）。
-    if not R.done("book-text") and not a.dry_run:
-        t = time.time()
-        _sp = (Path(book_text_dir(".", text_id)).as_posix().lstrip("./"),)
-        _worktree(src, wt, branch="collect-booktext" + (f"-{book}" if child else ""), sparse=_sp, fetch=not child)
-        if _vol_never_published(_bt_dir(wt, text_id) / "default", ch):
-            print(f"  book-text：第 {ch} 册还没首发，只记账、不落书文")
-            R.mark("book-text", {"landed": {}, "plan": {}, "unpublished": True}, t)
     if R.done("book-text") and not a.dry_run:
         R.skip("book-text")
         landed = R.st["done"]["book-text"]["info"].get("landed") or {}
@@ -2805,7 +2788,7 @@ def _collect_book(a, ws: Path, book: str) -> dict:
         R.mark("sync", None, t)
 
     # 7. 只发这一章，核线上单（多册时由 cmd_collect 最后一起发一次，见 publish_and_verify）
-    if a.no_publish or R.st["done"].get("book-text", {}).get("info", {}).get("unpublished"):
+    if a.no_publish:
         print("  --no-publish：不触发网站发布（每日 proofing-sync 兜底）")
         return {"status": "synced", "rev": rev, "landed": len(landed)}
     if getattr(a, "_defer_publish", False):
