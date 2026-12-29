@@ -1062,6 +1062,19 @@ def vote_page_sha(v: dict) -> dict:
     return {"page_sha": ps} if isinstance(ps, str) and ps.strip() else {}
 
 
+def seg_payload(v: dict) -> dict | None:
+    """票上的「调整切分」（``seg``，seg/1，Sheldon 12-29）→ 事件 ``payload.seg``；没有、或形状不合法（边缘与 Worker 已校验过，这里再兜一次）返回 None。
+    与选字同一权限：只有走到 ``event_rows`` 的票（能落字的）才记；「确认无字」票网页不带 seg。不改切分产物，草稿由 ``seg_land`` 出。"""
+    sg = v.get("seg")
+    if not isinstance(sg, dict) or v.get("choice") == "ai_confirm_none":
+        return None
+    from .seg_land import seg_shape_error
+    if seg_shape_error(sg):
+        return None
+    keep = ("v", "mode", "space", "wh", "cells_sha", "from", "orig", "top", "bottom")
+    return {k: sg[k] for k in keep if k in sg}
+
+
 def seg_char_confirm_payload(v: dict, base: dict) -> dict | None:
     """切分档（cut／jiazhu／main）本人票自己点选／填的字 → 同格再落的一条 ``confirm``（level=human）的 payload；不满足返回 None。
     只认 ``pick_src`` 是 cand／alt／custom／symbol 且带一个字、投票人是用户本人（口径同 ``web_votes.vote_char``，默认带出的 machine／preselect 不算）。
@@ -1070,7 +1083,7 @@ def seg_char_confirm_payload(v: dict, base: dict) -> dict | None:
     ch = v.get("char") or ""
     if v.get("choice") not in W.SEG_CHOICES or len(ch) != 1 or v.get("pick_src") not in W.SEG_PICK_LAND or not W._is_owner_vote(v):
         return None
-    cp = {k: base[k] for k in base if k not in ("v", "quality", "reason", "shape", "guess", "alt", "unk", "no_glyph_lib", "approx")}
+    cp = {k: base[k] for k in base if k not in ("v", "quality", "reason", "shape", "guess", "alt", "unk", "no_glyph_lib", "approx", "seg")}
     cp.update({"v": "confirm", "shape": ch, "note": (base.get("note") or ""), "via_seg_choice": v.get("choice")})
     return cp
 
@@ -1090,6 +1103,9 @@ def event_rows(votes: list[dict], batch: str, reviewer: str, ts: str, source_rev
              "voters": {"anon": 0, "member": 1} if is_member(str(v.get("voter") or "")) else {"anon": 1, "member": 0}, "note": v.get("note") or "", "request_id": rid,
              "item": v["item"], "item_ver": v["ver"], "vote_ts": iso(v["ts"])}
         p["prov"] = vote_prov(v, p["level"])
+        sg = seg_payload(v)
+        if sg:
+            p["seg"] = sg                       # 网站「调整切分」（seg/1，页坐标折线）：原样记进事件，seg_land 据此出整列钉草稿（Web 12-29）
         if v.get("via"):
             for _g in ("grp", "grp_n", "grp_shown"):
                 if v.get(_g) is not None:
