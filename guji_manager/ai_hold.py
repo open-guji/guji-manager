@@ -143,24 +143,35 @@ def jiazhu_batch_cell_ok(ch: str, p, batch=None) -> tuple[bool, str]:
     return jiazhu_ai_allowed(ch, p)
 
 
+def _runtime_list(path):
+    """放行名单按 ai_hold_dir 的口径取（缺省读 manager dev 最新版，不只读版本自带那份）；名单读不到＝None，调用方按不在名单。"""
+    try:
+        return _ahd.resolve(path)
+    except _ahd.TablesUnavailable:
+        return None
+
+
 def jiazhu_batch_open(batch) -> bool:
     """夹注格 AI 暂停期间，点名批次（``夹注格AI放行批.txt``，一行一个批名，# 注释）的 AI 放行照常落（GM3 12-23：康熙 03/04 册 KX 逐格看图＋CV4 独立抽看的名单批，
     不整册放开；批名精确匹配，``~`` 之后的分片后缀不计）。人裁高于 AI 的规则不变，撤放行名单仍拦。"""
     from .jiazhu_batch_list import batch_listed
-    return batch_listed(batch, _JB)
+    f = _runtime_list(_JB)
+    return bool(f) and batch_listed(batch, f)
 
 
 def recheck_batch_listed(batch) -> bool:
     """复审格 AI 放行批次名单（``复审AI放行批.txt``，精确匹配，剥离 ``~`` 分片后缀；读不到＝不在名单）。
     U2 方案 B：对于 ``a/b`` 夹注半格，本名单不绕过 ``jiazhu_batch_open`` / ``夹注格AI暂停.txt``。"""
     from .jiazhu_batch_list import recheck_batch_listed as _rbl
-    return _rbl(batch, _RB)
+    f = _runtime_list(_RB)
+    return bool(f) and _rbl(batch, f)
 
 
 def recheck_origin_allowed(origin) -> bool:
     """复审格 AI 放行原因名单（``复审AI放行原因.txt``，精确匹配 ``^[a-z0-9_]{1,64}$``；读不到＝不放行）。"""
     from .jiazhu_batch_list import recheck_origin_allowed as _roa
-    return _roa(origin, _RO)
+    f = _runtime_list(_RO)
+    return bool(f) and _roa(origin, f)
 
 
 def is_jiazhu_key(key) -> bool:
