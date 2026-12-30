@@ -1,0 +1,54 @@
+"""整本归档（12-30）：导出→读回核对→删→恢复，行数与哈希一致；归档被改坏要拒恢复；两本书互不牵连。"""
+import sqlite3
+from pathlib import Path
+
+import pytest
+
+from guji_manager.datastore import book_archive as ba
+
+SCHEMA = Path(ba.__file__).parent / "schema_d1.sql"
+
+
+def _db():
+    con = sqlite3.connect(":memory:")
+    con.executescript(SCHEMA.read_text(encoding="utf-8"))
+    for ws in ("w1", "w2"):
+        con.execute("INSERT INTO workspaces (ws, dir, src_path, raw, rev) VALUES (?,?,?,?,1)", (ws, ws, "workspace.yaml", "{}"))
+        for i in range(3):
+            con.execute("INSERT INTO pending_items (ws, src_path, src_line, item_id, book, vol, cell, state, raw, rev, at) VALUES (?,?,?,?,?,?,?,?,?,1,?)",
+                        (ws, f"feedback/lists/pending/b/01.items.jsonl", i + 1, f"pi{i}", "b", "01", f"1:2:{i}", "open", '{"u":%d}' % i, "2026-12-01T00:00:00Z"))
+        con.execute("INSERT INTO glyph_sources (ws, source_id, edition_tag, created_at, src_path, src_line, raw, rev) VALUES (?,?,?,?,?,?,?,1)", (ws, "s", "e", "t", "p", 1, "{}"))
+        con.execute("INSERT INTO glyph_instances (ws, instance_id, source_id, page, col, idx, ink_ratio, width, updated_at, src_path, src_line, raw, rev) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,1)",
+                    (ws, "g1", "s", "1", 1, 1, 0.5, 121.0, "t", "p", 1, "{}"))
+    con.commit()
+    return con
+
+
+def _n(con, t, ws):
+    return con.execute(f'SELECT count(*) FROM "{t}" WHERE ws=?', [ws]).fetchone()[0]
+
+
+def test_round_trip(tmp_path):
+    con, store = _db(), ba.DirStore(str(tmp_path))
+    man = ba.export_book(con, "w1", store, "a/w1")
+    assert man["pending_items"]["rows"] == 3 and man["glyph_instances"]["rows"] == 1
+    assert "pending_live" not in man and "changes" not in man
+    assert set(ba.verify_archive(store, "a/w1").values()) == {"ok"}
+    for t in ba.ws_tables(con):
+        con.execute(f'DELETE FROM "{t}" WHERE ws=?', ["w1"])
+    assert _n(con, "pending_items", "w1") == 0 and _n(con, "pending_live", "w1") == 0
+    assert _n(con, "pending_items", "w2") == 3 and _n(con, "pending_live", "w2") == 3   # 别的书不动
+    res = ba.restore_book(con, store, "a/w1")
+    assert set(res.values()) == {"ok"}, res
+    assert _n(con, "pending_items", "w1") == 3 and _n(con, "pending_live", "w1") == 3     # 派生表自动重建
+    assert set(ba.restore_book(con, store, "a/w1").values()) == {"ok"}                     # 可重复跑
+
+
+def test_tampered_archive_refused(tmp_path):
+    con, store = _db(), ba.DirStore(str(tmp_path))
+    ba.export_book(con, "w1", store, "a/w1")
+    p = tmp_path / "a/w1/pending_items.jsonl.gz"
+    p.write_bytes(p.read_bytes()[:-8] + b"\0" * 8)
+    assert ba.verify_archive(store, "a/w1")["pending_items"] != "ok"
+    with pytest.raises(Exception):
+        ba.restore_book(con, store, "a/w1")

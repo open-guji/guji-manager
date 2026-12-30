@@ -1,0 +1,185 @@
+"""整本归档：把一个工作区（一本书）在中心库里的行按表导出成 jsonl.gz＋manifest，读回核对；以及从归档恢复（12-30）。
+
+只做导出、核对、恢复，**不删中心库**。删除是单独一步，要用户定（见 doc/数据库/整本归档.md）。
+派生表（触发器维护，恢复时自动重建）和版本账 changes 不导出：SKIP。
+连接只要有 `execute(sql, params).fetchall()`（sqlite3 或 d1conn 都行）；存放处只要 `put(key, bytes)`／`get(key)`。
+行哈希：每行按固定 JSON 排版（整数值的浮点写成整数，避免 D1 回 121.0 与本地 121 之差）取 sha256，各行相加模 2^256，与行序无关。
+"""
+from __future__ import annotations
+
+import gzip
+import hashlib
+import io
+import json
+import os
+import time
+
+SKIP = {
+    "changes": "版本账，不导出（另有分表／汇总方案）",
+    "pending_live": "触发器维护，恢复时自动重建",
+    "pending_vol_at": "触发器维护，恢复时自动重建",
+    "text_decision_change": "触发器维护的变更账",
+}
+_M = 1 << 256
+
+
+def _k(prefix: str, name: str) -> str:
+    return f"{prefix.rstrip('/')}/{name}" if prefix else name
+
+
+class DirStore:
+    """本地目录存放（演练、本机节点用）。"""
+    def __init__(self, root: str):
+        self.root = root
+
+    def put(self, key: str, data: bytes) -> None:
+        p = os.path.join(self.root, key)
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        with open(p, "wb") as f:
+            f.write(data)
+
+    def get(self, key: str) -> bytes:
+        with open(os.path.join(self.root, key), "rb") as f:
+            return f.read()
+
+
+class S3Store:
+    """R2／S3 存放；client 是 boto3 的 s3 client。"""
+    def __init__(self, client, bucket: str):
+        self.c, self.bucket = client, bucket
+
+    def put(self, key: str, data: bytes) -> None:
+        self.c.put_object(Bucket=self.bucket, Key=key, Body=data)
+
+    def get(self, key: str) -> bytes:
+        return self.c.get_object(Bucket=self.bucket, Key=key)["Body"].read()
+
+
+def _norm(v):
+    return int(v) if isinstance(v, float) and v.is_integer() and abs(v) < 1 << 53 else v
+
+
+def _line(row) -> bytes:
+    return json.dumps([_norm(v) for v in row], ensure_ascii=False, separators=(",", ":")).encode()
+
+
+def _q(conn, sql, params=()):
+    cur = conn.execute(sql, list(params))
+    return cur.fetchall()
+
+
+def ws_tables(conn) -> list[str]:
+    """带 ws 列的真表（不含视图、虚表、SKIP），按名字排。"""
+    names = [r[0] for r in _q(conn, "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name")]
+    out = []
+    for t in names:
+        if t in SKIP or t == "archived_book":
+            continue
+        cols = [r[1] for r in _q(conn, f'PRAGMA table_xinfo("{t}")') if r[6] == 0]
+        if "ws" in cols:
+            out.append(t)
+    return out
+
+
+def _cols(conn, t: str) -> list[str]:
+    return [r[1] for r in _q(conn, f'PRAGMA table_xinfo("{t}")') if r[6] == 0]
+
+
+def _rows(conn, t: str, cols: list[str], ws: str, page: int = 2000):
+    sel = ", ".join(f'"{c}"' for c in cols)
+    last = -1
+    while True:
+        rs = _q(conn, f'SELECT rowid, {sel} FROM "{t}" WHERE ws = ? AND rowid > ? ORDER BY rowid LIMIT {page}', [ws, last])
+        if not rs:
+            return
+        for r in rs:
+            yield r[1:]
+        last = rs[-1][0]
+
+
+def _pack(lines) -> tuple[bytes, int, int]:
+    buf = io.BytesIO()
+    h = n = 0
+    with gzip.GzipFile(fileobj=buf, mode="wb", mtime=0) as gz:
+        for line in lines:
+            gz.write(line + b"\n")
+            h = (h + int.from_bytes(hashlib.sha256(line).digest(), "big")) % _M
+            n += 1
+    return buf.getvalue(), n, h
+
+
+def export_book(conn, ws: str, store, prefix: str, tables: list[str] | None = None) -> dict:
+    """按表导出，写 <prefix>/<表>.jsonl.gz 和 manifest.json，返回 manifest。表为空也记（rows=0，不写文件）。"""
+    man: dict = {}
+    for t in tables or ws_tables(conn):
+        cols = _cols(conn, t)
+        data, n, h = _pack(_line(r) for r in _rows(conn, t, cols, ws))
+        if n:
+            store.put(_k(prefix, f"{t}.jsonl.gz"), data)
+        man[t] = {"cols": cols, "rows": n, "sum_sha256": format(h, "064x"), "gz_bytes": len(data) if n else 0,
+                  "sha256_gz": hashlib.sha256(data).hexdigest() if n else ""}
+    man["_meta"] = {"ws": ws, "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "skipped": SKIP}
+    store.put(_k(prefix, "manifest.json"), json.dumps(man, ensure_ascii=False, indent=1).encode())
+    return man
+
+
+def _read_gz(store, key: str):
+    data = store.get(key)
+    return data, [ln for ln in gzip.decompress(data).split(b"\n") if ln]
+
+
+def verify_archive(store, prefix: str) -> dict:
+    """只读归档本身：gz 哈希、行数、行哈希和都与 manifest 对上。返回 {表: 'ok'|原因}。"""
+    man = json.loads(store.get(_k(prefix, "manifest.json")))
+    res = {}
+    for t, m in man.items():
+        if t == "_meta":
+            continue
+        if not m["rows"]:
+            res[t] = "ok"
+            continue
+        data = store.get(_k(prefix, f"{t}.jsonl.gz"))
+        if hashlib.sha256(data).hexdigest() != m["sha256_gz"]:
+            res[t] = "gz 哈希不符"
+            continue
+        lines = [ln for ln in gzip.decompress(data).split(b"\n") if ln]
+        h = sum(int.from_bytes(hashlib.sha256(ln).digest(), "big") for ln in lines) % _M
+        if len(lines) != m["rows"]:
+            res[t] = f"行数 {len(lines)}≠{m['rows']}"
+        elif format(h, "064x") != m["sum_sha256"]:
+            res[t] = "行哈希和不符"
+        else:
+            res[t] = "ok"
+    return res
+
+
+def restore_book(conn, store, prefix: str, *, commit=None) -> dict:
+    """把归档灌回 conn（INSERT OR REPLACE，可重复跑），再按库里现状重算行数与哈希核对 manifest。返回 {表: 'ok'|原因}。"""
+    bad = {t: r for t, r in verify_archive(store, prefix).items() if r != "ok"}
+    if bad:
+        raise ValueError(f"归档本身没通过核对，不恢复：{bad}")
+    man = json.loads(store.get(_k(prefix, "manifest.json")))
+    ws = man["_meta"]["ws"]
+    # 先灌 workspaces 等被外键指的表：manifest 里 workspaces 排在字母序后面，所以单独提前
+    order = sorted((t for t in man if t != "_meta"), key=lambda t: (t != "workspaces", t))
+    for t in order:
+        m = man[t]
+        if not m["rows"]:
+            continue
+        cols = m["cols"]
+        sql = f'INSERT OR REPLACE INTO "{t}" ({", ".join(chr(34) + c + chr(34) for c in cols)}) VALUES ({", ".join("?" * len(cols))})'
+        _, lines = _read_gz(store, _k(prefix, f"{t}.jsonl.gz"))
+        for i in range(0, len(lines), 500):
+            for ln in lines[i:i + 500]:
+                conn.execute(sql, json.loads(ln))
+    if commit:
+        commit()
+    res = {}
+    for t in order:
+        m = man[t]
+        h = n = 0
+        for r in _rows(conn, t, m["cols"], ws):
+            h = (h + int.from_bytes(hashlib.sha256(_line(r)).digest(), "big")) % _M
+            n += 1
+        res[t] = "ok" if (n == m["rows"] and format(h, "064x") == m["sum_sha256"]) else f"行数 {n}/{m['rows']}，哈希{'对' if format(h, '064x') == m['sum_sha256'] else '不对'}"
+    return res
