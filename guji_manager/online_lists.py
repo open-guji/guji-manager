@@ -297,6 +297,21 @@ def auto_land_held(ws: str | None) -> str | None:
     return None
 
 
+def chapter_in_book_text(bt: str | None, bid: str, ch: str) -> bool | None:
+    """本机有 book-text 检出时，核这一章是否已入库（default/<章>.char.json 存在）。
+    True＝已入库；False＝本机检出存在但没有这一章（尚在 2d/3a-3c、未到 3d 出 v0.1）；None＝本机没有 book-text 检出，不据此拦。"""
+    if not bt or not bid or len(bid) < 3 or not os.path.isdir(os.path.join(bt, "Book")):
+        return None
+    d = os.path.join(book_text_dir(bt, bid), "default")
+    if not os.path.isdir(d):
+        return False
+    names = {str(ch)}
+    if str(ch).isdigit():
+        n = int(ch)
+        names |= {str(n), f"{n:02d}", f"{n:03d}"}
+    return any(os.path.isfile(os.path.join(d, f"{nm}.char.json")) for nm in names)
+
+
 def on_promote(book: str, label: str, ws: str | None = None) -> None:
     """cv 标 main 后调用。永远不抛：自动对账失败不能挡标 main。"""
     record_main(book, label, ws)
@@ -319,6 +334,11 @@ def on_promote(book: str, label: str, ws: str | None = None) -> None:
         if why:
             print(f"（{book} 在标 main 不自动 land 的暂缓表里：{why}；要 land 请手跑）")
             return
+        c = _cfg()
+        # 2026-12-30（2e 取消移至 3d）：book-text 里还没有这一章（尚在 2d 或 3a 重放），标 main 只入 uid 账，不自动 land 开待审卡
+        if os.environ.get("GUJI_AUTO_LAND_FIRST") != "1" and chapter_in_book_text(c["book_text"], bid, ch) is False:
+            print(f"（{book} 还没进 book-text（未到 3d 出 v0.1），标 main 不自动 land；等 3a–3c 完成后走 `guji launch prepare {book}`）")
+            return
         # 首发册（从没 land 过：无 landed.json）不自动上站：首发要等站点侧就绪（D1、页面登记），由 `guji launch` 或人显式 land；
         # 要恢复旧行为设 GUJI_AUTO_LAND_FIRST=1（MJ 脉经 11-28：标 main 自动起 land 被杀）
         # 「没上过站」不能只看本机 landed.json（只记在上次 land 的那台机器上）：数据目录里已有这册待审条目文件＝上过站
@@ -327,7 +347,6 @@ def on_promote(book: str, label: str, ws: str | None = None) -> None:
                 and os.environ.get("GUJI_AUTO_LAND_FIRST") != "1":
             print(f"（{book} 还没上过站，标 main 不自动 land；首发走 `guji launch {book}`，或设 GUJI_AUTO_LAND_FIRST=1 开自动）")
             return
-        c = _cfg()
         missing = [n for n, ok in (("GUJI_DATA_TOKEN_PROD", bool(os.environ.get("GUJI_DATA_TOKEN_PROD"))),
                                    ("GUJI_DATA_TOKEN_READ", bool(os.environ.get("GUJI_DATA_TOKEN_READ"))),
                                    ("工作区", bool(ws)),
