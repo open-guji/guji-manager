@@ -214,9 +214,8 @@ def copy_workspaces(src, dst, wss: list[str], *, with_changes: bool = False, reu
             if not src.changes_source(w):
                 continue
             dst.cursor().execute(create_stmt(ct))
-            ic = CH_COLS.index("import_id")
             tables[ct] = list(CH_COLS)
-            stats["changes"] += _copy(src, dst, ct, tables[ct], "rev <= %s", [cap], before=_imports_for)
+            stats["changes"] += _copy(src, dst, ct, tables[ct], "rev <= %s", [cap])
         dst.cursor().execute("UPDATE db_meta SET value = %s WHERE key = %s", (str(cap), REV_HEAD_KEY))
     else:
         stats["changes"] = _copy(src, dst, "changes", tables["changes"], "ws = ANY(%s) AND rev <= %s", [wss, cap],

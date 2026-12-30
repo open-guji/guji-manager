@@ -64,7 +64,7 @@ def test_rev_guard_and_bump_run_in_sqlite():
     assert db.execute("SELECT value FROM db_meta WHERE key='rev_head'").fetchone()[0] == "120"
     t = ct.changes_table("x1")
     db.execute(ct.create_stmt(t)); db.execute(ct.create_stmt(t))   # IF NOT EXISTS
-    db.execute(ct.insert_sql(t), (101, 1, "pending_items", "insert", "x1", '["a",1]', None, "sha"))
+    db.execute(ct.insert_sql(t), (101, "pending_items", "insert", "x1", '["a",1]'))
     assert db.execute(f"SELECT count(*) FROM {t}").fetchone()[0] == 1
     with pytest.raises(sqlite3.IntegrityError):
-        db.execute(ct.insert_sql(t), (101, 1, "pending_items", "insert", "x1", '["a",1]', None, "sha"))
+        db.execute(ct.insert_sql(t), (101, "pending_items", "insert", "x1", '["a",1]'))

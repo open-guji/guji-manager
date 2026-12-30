@@ -701,7 +701,7 @@ def change_stmts(rows: list) -> list:
     out: list = []
     for t, rs in by.items():
         out.append((create_stmt(t), []))
-        out += insert_stmts(t, ["rev", "import_id", "tbl", "op", "ws", "pk", "old_sha", "new_sha"], rs)
+        out += insert_stmts(t, ["rev", "tbl", "op", "ws", "pk"], [(r[0], r[2], r[3], r[4], r[5]) for r in rs])
     if rows:
         out.append((rev_bump_sql(), [max(r[0] for r in rows)]))
     return out

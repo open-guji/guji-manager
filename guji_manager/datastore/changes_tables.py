@@ -29,7 +29,8 @@ CUTOVER_KEY = "changes_cutover_rev"       # 切换时的 rev：基线小于它�
 #: manager 请求头，让 Worker 能区分新旧版本（旧版没有这个头）
 CLIENT_HEADER = "x-guji-client"
 
-COLUMNS = ("rev", "import_id", "at", "tbl", "op", "ws", "pk", "old_sha", "new_sha")
+#: 分表只留这五列：import_id／at 在 imports（rev_from < rev <= rev_to）里查得到，old_sha／new_sha 没有业务逻辑读
+COLUMNS = ("rev", "tbl", "op", "ws", "pk")
 
 
 def changes_table(ws: str) -> str:
@@ -49,9 +50,7 @@ def create_stmt(table: str) -> str:
     if not is_changes_table(table):
         raise ValueError(f"不是 changes 分表名：{table!r}")
     return (f"CREATE TABLE IF NOT EXISTS {table} ("
-            "rev INTEGER PRIMARY KEY, import_id INTEGER, "
-            "at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')), "
-            "tbl TEXT NOT NULL, op TEXT NOT NULL, ws TEXT, pk TEXT NOT NULL, old_sha TEXT, new_sha TEXT, "
+            "rev INTEGER PRIMARY KEY, tbl TEXT NOT NULL, op TEXT NOT NULL, ws TEXT, pk TEXT NOT NULL, "
             "CHECK (op IN ('insert', 'update', 'delete')))")
 
 
@@ -91,5 +90,4 @@ def cutover_rev(read) -> int:
 def insert_sql(table: str) -> str:
     if not is_changes_table(table):
         raise ValueError(f"不是 changes 分表名：{table!r}")
-    return (f"INSERT INTO {table} (rev, import_id, tbl, op, ws, pk, old_sha, new_sha) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
+    return f"INSERT INTO {table} (rev, tbl, op, ws, pk) VALUES (?, ?, ?, ?, ?)"
