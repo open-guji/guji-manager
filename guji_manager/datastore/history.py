@@ -84,11 +84,11 @@ def _per_ws_rows(conn, ws: str, tbl: str, path: str, limit: int) -> list:
     cur = conn.cursor()
     while len(out) < limit:
         if last is None:
-            cur.execute(f"SELECT rev, import_id, at, tbl, op, pk, old_sha, new_sha FROM {t} ORDER BY rev DESC LIMIT 5000")
+            cur.execute(f"SELECT rev, tbl, op, pk FROM {t} ORDER BY rev DESC LIMIT 5000")
         else:
-            cur.execute(f"SELECT rev, import_id, at, tbl, op, pk, old_sha, new_sha FROM {t} WHERE rev < %s ORDER BY rev DESC LIMIT 5000", [last])
+            cur.execute(f"SELECT rev, tbl, op, pk FROM {t} WHERE rev < %s ORDER BY rev DESC LIMIT 5000", [last])
         rows = cur.fetchall()
-        for rev, iid, at, ctbl, op, pk, old, new in rows:
+        for rev, ctbl, op, pk in rows:
             if ctbl != tbl:
                 continue
             try:
@@ -96,10 +96,19 @@ def _per_ws_rows(conn, ws: str, tbl: str, path: str, limit: int) -> list:
             except (ValueError, TypeError, IndexError):
                 continue
             if first == path:
-                out.append((rev, iid, at, op, pk, old, new))
+                iid, at = _import_of(cur, rev)             # 分表不存 import_id／at：按 imports 的 rev 区间查
+                out.append((rev, iid, at, op, pk, None, None))
                 if len(out) >= limit:
                     break
         if len(rows) < 5000:
             break
         last = rows[-1][0]
     return out
+
+
+def _import_of(cur, rev: int):
+    """rev 属于哪次导入：imports 里 rev_from < rev <= rev_to；查不到（空导入、没记区间）回 (None, None)。"""
+    cur.execute("SELECT import_id, COALESCE(finished_at, started_at) FROM imports WHERE rev_from < %s AND rev_to >= %s "
+                "ORDER BY import_id LIMIT 1", [rev, rev])
+    r = cur.fetchone()
+    return (r[0], r[1]) if r else (None, None)

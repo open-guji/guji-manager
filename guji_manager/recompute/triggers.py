@@ -571,6 +571,21 @@ def rev_times(conn, ws: str, revs) -> dict[int, str]:
     for i in range(0, len(revs), 90):
         part = revs[i:i + 90]
         ph = ",".join(["%s"] * len(part))
+        if hasattr(conn, "changes_per_ws") and conn.changes_per_ws():
+            # 分表不存入库时刻：取覆盖这个 rev 的那次导入的收尾时刻（imports.rev_from < rev <= rev_to）
+            for rv in part:
+                rows = _rows(conn, "SELECT COALESCE(finished_at, started_at) AS at FROM imports WHERE rev_from < %s AND rev_to >= %s "
+                                   "ORDER BY import_id LIMIT 1", (rv, rv))
+                if rows and rows[0]["at"]:
+                    out[int(rv)] = str(rows[0]["at"])
+            part = [rv for rv in part if int(rv) not in out]
+            if not part:
+                continue
+            ph = ",".join(["%s"] * len(part))
+        if hasattr(conn, "changes_per_ws") and conn.changes_per_ws():       # 没对上的是切换点之前的：冻结的旧单表
+            for r in _rows(conn, f"SELECT rev, at FROM changes WHERE rev IN ({ph})", tuple(part)):
+                out[int(r["rev"])] = str(r["at"])
+            continue
         for r in _ch_rows(conn, ws, "rev, at", f"rev IN ({ph})", tuple(part), order=False):
             out[int(r["rev"])] = str(r["at"])
     return out
