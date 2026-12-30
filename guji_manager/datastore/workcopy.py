@@ -972,7 +972,8 @@ def readonly_copy(src, name: str, branch: str, prefixes: tuple[str, ...], *, cac
     st = json.loads(stf.read_text(encoding="utf-8")) if stf.exists() else None
     have = st is not None and list(st.get("prefixes") or [GS]) == list(prefixes) \
         and all((root / p.rstrip("/")).exists() for p in prefixes)
-    if have and not src.changes_since(name, int(st["rev"]), limit=1):
+    cs_src = per_ws_source(src) or src
+    if have and not cs_src.changes_since(name, int(st["rev"]), limit=1):
         return int(st["rev"]), False
     tmp = root.parent / f".{name}.borrow.tmp"
     if tmp.exists():
