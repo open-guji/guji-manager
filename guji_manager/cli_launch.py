@@ -1,8 +1,8 @@
-"""`guji launch prepare <册> --label <main 包> -w <工作区> …`：新书首发的 prepare 段（无外部写，可交任务库 command 单并行）。
+"""`guji text launch prepare <册> --label <main 包> -w <工作区> …`：2d 判停（`--gate-only`）与 3d 新书首发 prepare 段（无外部写，可交任务库 command 单并行）。
 
-= 原 tools/开书/出v01.py：判停 → 交接单 → 第五步产物 → 导出 → book-text 本地加章 → local_check。
-其余参数原样交给 v01.main（--book-text --title --juan --gate-only --force --promote --chapter --no-fetch）。
-设计：ai-team domain/GM/GM4/新书首发一条命令-设计-2026-11-28.md。ship 段（推 book-text、land、web 登记）后续加。
+= 原 tools/开书/出v01.py：判停 → 交接单 → 第五步产物 → 导出 → 3b/3c 标点专名校验并随文本落 book-text 本地加章 → local_check。
+其余参数原样交给 v01.main（--book-text --title --juan --punct --entity --staging --skip-punct-entity --gate-only --force --promote --chapter --no-fetch）。
+设计：ai-team domain/GM/GM4/新书首发一条命令-设计-2026-11-28.md；2026-12-30 从 2e 整体挪到 3d。
 """
 from __future__ import annotations
 
@@ -13,10 +13,10 @@ from pathlib import Path
 
 
 def add_parser(sub: argparse._SubParsersAction) -> None:
-    p = sub.add_parser("launch", help="新书首发：prepare 段（uid sync 之外的出 v0.1、book-text 本地加章）")
+    p = sub.add_parser("launch", help="2d 判停（--gate-only）与 3d 新书首发：prepare 段（出 v0.1、连同标点专名落 book-text 本地加章）")
     p.add_argument("action", choices=["prepare"])
     p.add_argument("book", help="册名")
-    p.add_argument("rest", nargs=argparse.REMAINDER, help="其余参数交 出v0.1（-w、--label、--book-text、--title …）")
+    p.add_argument("rest", nargs=argparse.REMAINDER, help="其余参数交 出v0.1（-w、--label、--book-text、--title、--punct、--entity、--skip-punct-entity …）")
 
 
 def _arg(rest: list[str], *names: str) -> str | None:
@@ -130,7 +130,10 @@ def cmd_launch(a) -> int:
         if why is not None:
             sys.exit(f"✗ {a.book} 已上过站（{landed}）：{why}；不是首发，换包走 guji land")
     os.environ.setdefault("GUJI_PRODUCTS_DIR", str(Path(ws) / "_launch_products"))
-    return v01.main(["--book", a.book, *rest])
+    rc = v01.main(["--book", a.book, *rest])
+    if rc:
+        sys.exit(rc)
+    return 0
 
 
 COMMANDS = {"launch": (add_parser, cmd_launch)}

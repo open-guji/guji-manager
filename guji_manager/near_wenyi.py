@@ -148,20 +148,106 @@ def _fetch(book: str, vol: str):
     return vol, None
 
 
+def pack_pending_doc(products: Path, vol: str, ws: Path | None = None, *, umap: dict[str, int] | None = None) -> dict:
+    """从本地产物包构造与 Worker `/v1/web/pending-doc` 同形的待审单（不连 D1，3a 前移到 3d 之前用）。
+
+    读取 `char_decide`／`seed_admit` 里机器未放行的格、补 `u`（身份账）、`glyph_match` 候选前五、`align_ref` 整理本字、
+    `evidence`（保留 `variant_tie`／`iron_near_pair` 等硬拦标记）与 `pending_reason`（产物没写时用 `reasons_for_pending` 反推）。"""
+    import os
+    from .feedback.pending_cells import machine_pending
+    from .final_review import pack as _pack
+    from .review import reasons as RS
+
+    products = Path(products)
+    raw_cells, _, _ = machine_pending(products, vol)
+    seed, align, _, gm = _pack._load_steps(str(products), vol)
+    smap = {c["id"]: c for pg in seed.values() for col in pg.get("columns") or [] for c in col.get("chars") or []}
+    ids: dict[str, int] = dict(umap) if umap is not None else {}
+    if umap is None:
+        if ws is not None:
+            os.environ["GUJI_WORKSPACE"] = str(Path(ws).resolve())
+        try:
+            from .u_stamp import u_map_lenient
+            got, _ = u_map_lenient(vol, [c["cell"] for c in raw_cells])
+            for k, u in got.items():
+                bare = k.split(":", 1)[1] if k.startswith(f"{vol}:") and k.count(":") == 3 else k
+                ids[bare] = int(u)
+        except Exception:  # noqa: BLE001 —— 无账或离线：u 留空，classify 会单列计数
+            pass
+    need_reason = [c for c in raw_cells if not c.get("pending_reason") or c.get("pending_reason") == "unknown"]
+    inferred: dict[str, str] = {}
+    if need_reason:
+        try:
+            doc_r = {"cells": [{"cell": f"{vol}:{c['cell']}", "why": (smap.get(f"{vol}:{c['cell']}") or {}).get("doubts") or []}
+                               for c in need_reason]}
+            gdb = (Path(ws) / "output" / "glyph.db") if ws and (Path(ws) / "output" / "glyph.db").exists() else None
+            res_r = RS.reasons_for_pending(doc_r, products, vol, glyph_db=gdb)
+            for k, (rv, _) in res_r.items():
+                bare = k.split(":", 1)[1] if k.startswith(f"{vol}:") else k
+                inferred[bare] = rv.value
+        except Exception:  # noqa: BLE001 —— 缺 glyph.db 等：退回产物原值
+            pass
+    out = []
+    for row in raw_cells:
+        bare = row["cell"]
+        cid = f"{vol}:{bare}"
+        sc = smap.get(cid) or {}
+        ev = sc.get("evidence") if isinstance(sc.get("evidence"), dict) else {}
+        g = gm.get(cid) or {}
+        cands = []
+        for x in (g.get("candidates") or [])[:5]:
+            ch = x.get("char") if isinstance(x, dict) else (x[0] if x else None)
+            if ch:
+                cands.append({"c": ch})
+        if not cands and sc.get("char"):
+            cands.append({"c": sc["char"]})
+        al = align.get(cid) or {}
+        refc = al.get("align_char") or al.get("ref_char") or _coord_ref(products, vol, cid) or ""
+        grp = ev.get("group")
+        pr = row.get("pending_reason")
+        if not pr or pr == "unknown":
+            pr = inferred.get(bare) or pr or "unknown"
+        item = {
+            "cell": bare,
+            "u": ids.get(bare),
+            "pending_reason": pr,
+            "grp": grp,
+            "lib_top": cands,
+            "refc": refc,
+            "evidence": ev,
+        }
+        out.append(item)
+    return {"cells": out}
+
+
 def cmd_scan(a) -> int:
     import concurrent.futures as cf
     v2 = json.loads((Path(a.cv) / "config/near_groups/v2.json").read_text(encoding="utf-8"))["groups"]
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
     cells, stat, failed = [], collections.Counter(), []
-    with cf.ThreadPoolExecutor(1) as ex:       # 串行（CV0 12-22：别并发打线上库）
-        for vol, d in ex.map(lambda v: _fetch(a.bookid, v), _vols(a.vols, a.vol_width)):
-            if d is None:
+    from_pack = getattr(a, "from_pack", None)
+    if from_pack:
+        ws = Path(a.workspace) if getattr(a, "workspace", None) else None
+        for vol in _vols(a.vols, a.vol_width):
+            try:
+                d = pack_pending_doc(Path(from_pack), vol, ws=ws)
+            except Exception as e:  # noqa: BLE001
+                print(f"  ⚠ {vol} 从本地产物包读待审失败（{type(e).__name__}: {e}）", file=sys.stderr)
                 failed.append(vol)
                 continue
             cs, st = classify(vol, d, v2)
             cells += cs
             stat.update(st)
+    else:
+        with cf.ThreadPoolExecutor(1) as ex:       # 串行（CV0 12-22：别并发打线上库）
+            for vol, d in ex.map(lambda v: _fetch(a.bookid, v), _vols(a.vols, a.vol_width)):
+                if d is None:
+                    failed.append(vol)
+                    continue
+                cs, st = classify(vol, d, v2)
+                cells += cs
+                stat.update(st)
     (out / "cells.json").write_text(json.dumps(cells, ensure_ascii=False), encoding="utf-8")
     print(f"取失败 {len(failed)} {failed[:5]}")
     for k, v in stat.items():
@@ -219,9 +305,12 @@ def cmd_prep(a) -> int:
     (d / "cells_prep.json").write_text(json.dumps(rows, ensure_ascii=False), encoding="utf-8")
     import argparse
     from . import wenyi_batch as _wb
-    rc = _wb.prep(argparse.Namespace(dir=str(d / "run"), cells=str(d / "cells_prep.json"), book_text=a.book_text, cand="",
+    bt_src = getattr(a, "staging", None) or a.book_text
+    pre_launch = bool(getattr(a, "pre_launch", False) or getattr(a, "staging", None))
+    rc = _wb.prep(argparse.Namespace(dir=str(d / "run"), cells=str(d / "cells_prep.json"), book_text=bt_src, cand="",
                                      wenyi_json=None, width=a.width, products=getattr(a, "products", None), book_id=getattr(a, "bookid", None),
-                                     ws=getattr(a, "ws", None), fill_list=getattr(a, "fill_list", None), fill_book=getattr(a, "fill_book", None), no_nbr_mask=getattr(a, "no_nbr_mask", False)))
+                                     ws=getattr(a, "ws", None), fill_list=getattr(a, "fill_list", None), fill_book=getattr(a, "fill_book", None),
+                                     no_nbr_mask=getattr(a, "no_nbr_mask", False), pre_launch=pre_launch))
     if rc:
         return rc
     ctx = json.loads((d / "run" / "ctx.json").read_text(encoding="utf-8"))
@@ -720,9 +809,9 @@ def readback_cells(rows: list[dict], book_text: Path, canon=None) -> tuple[list[
 
 
 def cmd_readback(a) -> int:
-    """写后读回（只读）：本批放行格在 book-text 里是不是真是放行字。没落的格列出，并提示补落命令。"""
+    """写后读回（只读）：本批放行格在 book-text（或 3a 重放后的 staging 目录）里是不是真是放行字。没落的格列出，并提示补落命令。"""
     d = Path(a.dir)
-    gp = _agg_path(d) if _agg_path(d).exists() else d / "run" / "gate.json"
+    gp = _agg_path(d) if _agg_path(d).exists() else (d / "gate.json" if (d / "gate.json").exists() else d / "run" / "gate.json")
     from .charnorm import codepoints_of, load_norm
     from .codepoint_canon import canon_release
     norms: dict = {}
@@ -734,13 +823,18 @@ def cmd_readback(a) -> int:
             except Exception:  # noqa: BLE001      读不到本书码位表：同 wenyi_batch，退回不带书表的归一
                 norms[vol] = load_norm(None)
         return canon_release(ch, norms[vol], level="ai") or ch
-    bad, st = readback_cells(json.loads(gp.read_text(encoding="utf-8")), Path(a.book_text), canon)
+    bt_dir = Path(getattr(a, "staging", None) or a.book_text)
+    is_staging = bool(getattr(a, "staging", None)) or (bt_dir / "_staging_meta.json").exists()
+    bad, st = readback_cells(json.loads(gp.read_text(encoding="utf-8")), bt_dir, canon)
     print("  ".join(f"{k}：{v}" for k, v in st.items()))
     if a.out:
         Path(a.out).write_text("格号\t放行字\t现字\t原因\n" + "".join("\t".join(b) + "\n" for b in bad), encoding="utf-8")
     if bad:
-        print(f"✗ {len(bad)} 格没落进 book-text（{a.out or '加 --out 看清单'}）。补落：`guji feedback land-web --include-ai --from-batch <批名> --apply`（先不带 --apply 干跑），再读回一遍；"
-              "写了没落等于没写")
+        if is_staging:
+            print(f"✗ {len(bad)} 格没落进 staging 书文（{a.out or '加 --out 看清单'}）。请确认已重跑末步 char_decide 标新 ★main 并刷新 `guji text stage-export`，再读回一遍")
+        else:
+            print(f"✗ {len(bad)} 格没落进 book-text（{a.out or '加 --out 看清单'}）。补落：`guji feedback land-web --include-ai --from-batch <批名> --apply`（先不带 --apply 干跑），再读回一遍；"
+                  "写了没落等于没写")
         return 1
     print("✓ 全部已落")
     return 0
@@ -751,7 +845,8 @@ def add_parser(sub) -> None:
     p.add_argument("action", choices=["scan", "prep", "agg", "sample", "apply", "estimate", "recheck", "readback"])
     p.add_argument("bookid", nargs="?", help="scan：书 id")
     p.add_argument("--vols"); p.add_argument("--vol-width", type=int, dest="vol_width"); p.add_argument("--cv"); p.add_argument("--out")
-    p.add_argument("--cells", help="recheck：本机还没推库的放行格 TSV（格号<TAB>放行字），给了就不查中心库"); p.add_argument("--dir"); p.add_argument("--book-text", dest="book_text"); p.add_argument("--ws", default=None); p.add_argument("--fill-list", dest="fill_list", default=None); p.add_argument("--fill-book", dest="fill_book", default=None); p.add_argument("--no-nbr-mask", dest="no_nbr_mask", action="store_true")
+    p.add_argument("--from-pack", dest="from_pack", default=None, help="scan：本地产物根（不连 D1 /v1/web/pending-doc，从 ★main 包直接挑未放行格；3a 在 3d 前跑时用）")
+    p.add_argument("--cells", help="recheck：本机还没推库的放行格 TSV（格号<TAB>放行字），给了就不查中心库"); p.add_argument("--dir"); p.add_argument("--book-text", dest="book_text"); p.add_argument("--staging", dest="staging", default=None, help="prep／readback：本地 staging 书文目录（含 <册>.char.json，未进 book-text 时替代 --book-text，并自动启用 --pre-launch）"); p.add_argument("--pre-launch", dest="pre_launch", action="store_true", help="prep：未上站新册模式（不查 D1 pending_live／fill_first_choice，按 staging 的 □ 与包内未放行判邻格）"); p.add_argument("--ws", default=None); p.add_argument("--fill-list", dest="fill_list", default=None); p.add_argument("--fill-book", dest="fill_book", default=None); p.add_argument("--no-nbr-mask", dest="no_nbr_mask", action="store_true")
     p.add_argument("--chunk", type=int, default=CHUNK); p.add_argument("--width", type=int, default=25)
     p.add_argument("--batch"); p.add_argument("--model", default=None, help="apply：真实模型名（必填，如 claude-sonnet-5-5；claude-session 等占位不认）"); p.add_argument("--route-models", dest="route_models", default=None, help="apply：A,B,C 三路各自的真实模型名，逗号分隔，至少两个不同模型"); p.add_argument("--model-alias", dest="model_alias", action="store_true", help="apply：--model 写的是别名 sonnet／opus／haiku（完整型号未核实），记 model_alias"); p.add_argument("--apply", action="store_true", help="apply：真写（缺省干跑）")
     p.add_argument("--products"); p.add_argument("--fetch", action="store_true"); p.add_argument("-w", "--workspace", default=None)
@@ -766,14 +861,14 @@ def _cmd(a) -> None:
     if a.action == "recheck":
         sys.exit(cmd_recheck(a))
     if a.action == "readback":
-        if not (a.dir and a.book_text):
-            raise SystemExit("✗ readback 要 --dir <本批目录> --book-text <书目录>")
+        if not (a.dir and (a.book_text or a.staging)):
+            raise SystemExit("✗ readback 要 --dir <本批目录> --book-text <书目录>（或 --staging <暂存目录>）")
         sys.exit(cmd_readback(a))
     if not a.dir:
         raise SystemExit("✗ 要 --dir <scan 的输出目录>")
     if a.action == "prep":
-        if not a.book_text:
-            raise SystemExit("✗ prep 要 --book-text <书目录，含 <册>.char.json>")
+        if not (a.book_text or a.staging):
+            raise SystemExit("✗ prep 要 --book-text <书目录，含 <册>.char.json>（或 --staging <暂存目录>）")
         sys.exit(cmd_prep(a))
     sys.exit({"agg": cmd_agg, "sample": cmd_sample, "apply": cmd_apply, "estimate": cmd_estimate}[a.action](a))
 
