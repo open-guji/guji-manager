@@ -1,1 +1,0 @@
-- PATCH（GM 12-29，CV0 来信 #263）：ruling_guard 护住 kind=char 的点选行；「切错」行不再盖掉更早定的字。
