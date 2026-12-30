@@ -20,6 +20,10 @@ def _db():
         con.execute("INSERT INTO glyph_sources (ws, source_id, edition_tag, created_at, src_path, src_line, raw, rev) VALUES (?,?,?,?,?,?,?,1)", (ws, "s", "e", "t", "p", 1, "{}"))
         con.execute("INSERT INTO glyph_instances (ws, instance_id, source_id, page, col, idx, ink_ratio, width, updated_at, src_path, src_line, raw, rev) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,1)",
                     (ws, "g1", "s", "1", 1, 1, 0.5, 121.0, "t", "p", 1, "{}"))
+        for t, k in (("web_inbox", "reader"), ("discuss_reply", None)):
+            pass
+    con.executescript("""CREATE TABLE IF NOT EXISTS web_inbox (kind TEXT NOT NULL, key TEXT NOT NULL, book TEXT NOT NULL DEFAULT '', value TEXT NOT NULL, ts INTEGER NOT NULL, seq INTEGER NOT NULL, PRIMARY KEY (kind, key));""")
+    con.executemany("INSERT INTO web_inbox (kind, key, book, value, ts, seq) VALUES ('thread', ?, ?, '{}', 1, ?)", [("k1", "b", 1), ("k2", "b", 2), ("k3", "other", 3)])
     con.commit()
     return con
 
@@ -30,12 +34,13 @@ def _n(con, t, ws):
 
 def test_round_trip(tmp_path):
     con, store = _db(), ba.DirStore(str(tmp_path))
-    man = ba.export_book(con, "w1", store, "a/w1")
+    man = ba.export_book(con, "w1", store, "a/w1", books=["b"])
+    assert man["web_inbox"]["rows"] == 2
     assert man["pending_items"]["rows"] == 3 and man["glyph_instances"]["rows"] == 1
     assert "pending_live" not in man and "changes" not in man
     assert set(ba.verify_archive(store, "a/w1").values()) == {"ok"}
-    for t in ba.ws_tables(con):
-        con.execute(f'DELETE FROM "{t}" WHERE ws=?', ["w1"])
+    ba.delete_book(con, "w1", ["b"])
+    assert con.execute("select count(*) from web_inbox").fetchone()[0] == 1      # 别的书的回帖不动
     assert _n(con, "pending_items", "w1") == 0 and _n(con, "pending_live", "w1") == 0
     assert _n(con, "pending_items", "w2") == 3 and _n(con, "pending_live", "w2") == 3   # 别的书不动
     res = ba.restore_book(con, store, "a/w1")
