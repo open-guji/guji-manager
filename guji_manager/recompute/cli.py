@@ -53,7 +53,8 @@ def _parser() -> argparse.ArgumentParser:
 def _current_rev() -> int:
     from ..datastore import d1conn
     cur = d1conn.connect().cursor()
-    cur.execute('SELECT MAX("rev") FROM changes')
+    from ..datastore.changes_tables import REV_HEAD_EXPR
+    cur.execute(f"SELECT {REV_HEAD_EXPR}")
     return int(cur.fetchall()[0][0])
 
 

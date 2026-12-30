@@ -150,12 +150,11 @@ def _remote_under(src, ws: str, only) -> tuple[dict[str, dict], dict[str, tuple[
 def _touched_since(src, ws: str, rev: int, only, st: dict | None = None) -> list[str]:
     """库里 ``rev`` 之后改过的范围内路径（给了 ``st`` 就再按各路径自己的基准 rev 筛）。整批导入记不清路径的算全碰了。"""
     tbls = ["source_files", *BLOB_TABLES]
-    if hasattr(src, "conn"):
-        cur = src.conn.cursor()
-        cur.execute("SELECT tbl, pk, rev FROM changes WHERE ws = %s AND rev > %s", (ws, int(rev)))
-        rows = [{"tbl": t, "pk": k, "rev": r} for t, k, r in cur.fetchall()]
-    else:
-        rows = list(src.rows("changes", ws, cols=("tbl", "pk", "rev"), tbl=tbls, since_rev=int(rev)))
+    try:
+        from .workcopy import per_ws_source
+        rows = list((per_ws_source(src) or src).rows("changes", ws, cols=("tbl", "pk", "rev"), tbl=tbls, since_rev=int(rev)))
+    except Exception:                                  # noqa: BLE001 —— 基线早于 changes 分表切换点：账对不上，当整批碰了
+        return ["<整批导入>"]
     out: list[str] = []
     for r in rows:
         if r["tbl"] not in tbls:
@@ -528,9 +527,10 @@ def push_only(conn, ws_dir: Path, only, *, actor: str | None, dry_run: bool = Fa
     others = {"any": True}
 
     def guard(cur):
-        cur.execute("SELECT tbl, pk, rev FROM changes WHERE ws = %s AND rev > %s", (ws, floor))
+        if cur.conn.changes_per_ws() and floor < cur.conn.changes_cutover():
+            raise StaleBase(f"工作区 {ws} 的基线 rev {floor} 早于 changes 分表切换点；先整体 guji db sync")
         stale = []
-        for tbl, pk, rev in cur.fetchall():
+        for tbl, pk, rev in cur.conn.changes_query(ws, "tbl, pk, rev", "rev > %s", [floor]):
             if tbl != "source_files" and tbl not in BLOB_TABLES:
                 continue
             pk = json.loads(pk) if isinstance(pk, str) else pk
@@ -541,8 +541,7 @@ def push_only(conn, ws_dir: Path, only, *, actor: str | None, dry_run: bool = Fa
                 stale.append(p)
         if stale:
             raise StaleBase(f"范围内这些文件库里有人改过（如 {sorted(set(stale))[:3]}）；先 guji db sync --only")
-        cur.execute("SELECT 1 FROM changes WHERE ws = %s AND rev > %s LIMIT 1", (ws, g))
-        others["any"] = cur.fetchone() is not None
+        others["any"] = cur.conn.changes_since(ws, g)
         pbad = pins_append_only(cur, ws, data, changed)
         if pbad:
             raise SystemExit("；".join(pbad))

@@ -26,7 +26,8 @@ from collections import Counter
 from dataclasses import dataclass, field
 
 from . import gitsource
-from .d1conn import JSON_COLS, Rollback, insert_stmts
+from .d1conn import JSON_COLS, Rollback, change_stmts, insert_stmts
+from .changes_tables import REV_HEAD_EXPR
 from .d1sql import NOW
 from .scope import BLOB_TABLES, EVENT_TABLES, TABLES, Row, ScanResult, fingerprint, scan_files, sha256
 
@@ -526,7 +527,7 @@ class _Revs:
 
 
 def current_rev(cur) -> int:
-    cur.execute("SELECT COALESCE(max(rev), 0) FROM changes")
+    cur.execute(f"SELECT {REV_HEAD_EXPR}")
     return cur.fetchone()[0]
 
 
@@ -590,6 +591,7 @@ def _import_scans(conn, scans: list[ScanResult], *, label: str, allow_delete: bo
         rep.rev_from, last_import = conn.heads()
         rep.import_id = last_import + 1
         revs = _Revs(rep.rev_from)
+        per_ws = conn.changes_per_ws()          # 分表模式：变更记进各工作区自己的 ch_ 表
         conn.add_group([("INSERT INTO imports (import_id, source, git_commit, actor, rev_from) VALUES (?, ?, ?, ?, ?)",
                          [rep.import_id, source, commit, actor, rep.rev_from])])
         refused = []
@@ -750,7 +752,7 @@ def _import_scans(conn, scans: list[ScanResult], *, label: str, allow_delete: bo
                             bodies[sha256(r.raw.encode("utf-8"))] = r.raw
                     prevs = revs.take(len(part))
                     stmts += (_upsert_stmts(typed_of[ftbl], ftbl, fws, part, prevs)
-                              + _change_stmts(rep.import_id, ftbl, fws, per_file.plan_of[(fws, ftbl)], list(zip(prevs, part)), []))
+                              + _change_stmts(rep.import_id, ftbl, fws, per_file.plan_of[(fws, ftbl)], list(zip(prevs, part)), [], per_ws))
                 conn.add_group(stmts)
         for ws, tbl, plan, rows in plans:
             st = rep.per_table.setdefault(tbl, Counter())
@@ -773,7 +775,7 @@ def _import_scans(conn, scans: list[ScanResult], *, label: str, allow_delete: bo
                             bodies[sha256(r.raw.encode("utf-8"))] = r.raw
                     prevs = revs.take(len(part))
                     stmts += (_upsert_stmts(typed_of[ftbl], ftbl, fws, part, prevs)
-                              + _change_stmts(rep.import_id, ftbl, fws, plan_by[(fws, ftbl)], list(zip(prevs, part)), []))
+                              + _change_stmts(rep.import_id, ftbl, fws, plan_by[(fws, ftbl)], list(zip(prevs, part)), [], per_ws))
                 conn.add_group(stmts)
             if per_file is not None and (ws, tbl) in per_file.tables:
                 if tbl in FILE_TABLES:           # 数据表（含首灌整批的）都写完了，再按文件写「数据＋登记」
@@ -796,13 +798,13 @@ def _import_scans(conn, scans: list[ScanResult], *, label: str, allow_delete: bo
                 for i, part in enumerate(pieces):
                     g = _upsert_stmts(typed, tbl, ws, part, [rev] * len(part))
                     if i == len(pieces) - 1:          # 最后一段带上那条整批变更：中途断了没有这条，重跑补齐
-                        g.append(_bulk_change(rep.import_id, tbl, ws, ups, rev))
+                        g += _bulk_change(rep.import_id, tbl, ws, ups, rev, per_ws)
                     conn.add_group(g)
                 continue
             for part in _pieces(ups):
                 prevs = revs.take(len(part))
                 conn.add_group(_upsert_stmts(typed, tbl, ws, part, prevs)
-                               + _change_stmts(rep.import_id, tbl, ws, plan, list(zip(prevs, part)), []))
+                               + _change_stmts(rep.import_id, tbl, ws, plan, list(zip(prevs, part)), [], per_ws))
             for part in _pieces(plan.moves, size=lambda r: 200 + len(str(r.key))):
                 conn.add_group(_move_stmts(tbl, ws, part))
         emit_per_file()                          # 没有登记表要改的情形
@@ -812,7 +814,7 @@ def _import_scans(conn, scans: list[ScanResult], *, label: str, allow_delete: bo
                     part = plan.deletes[i:i + 5000]
                     drevs = revs.take(len(part))
                     conn.add_group(_delete_stmts(tbl, ws, part)
-                                   + _change_stmts(rep.import_id, tbl, ws, plan, [], list(zip(drevs, part))))
+                                   + _change_stmts(rep.import_id, tbl, ws, plan, [], list(zip(drevs, part)), per_ws))
         rep.rev_to = revs.last if not dry_run else rep.rev_from
         rep.per_table = {k: dict(v) for k, v in rep.per_table.items()}
         rep.per_ws = {k: dict(v) for k, v in rep.per_ws.items()}
@@ -848,10 +850,10 @@ def verify_landed(conn, rep: ImportReport) -> None:
             f"（库里 {None if row is None else tuple(row)}，本次 rev {rep.rev_from}→{rep.rev_to}）。"
             f"多半撞了库版本守卫（Stale）却没报出来：先 guji db sync 再重推，推完再读回。")
     if rep.rev_to > rep.rev_from:
-        cur.execute("SELECT COALESCE(max(rev), 0) FROM changes")
+        cur.execute(f"SELECT {REV_HEAD_EXPR}")
         got = int((cur.fetchone() or [0])[0] or 0)
         if got < rep.rev_to:
-            raise PushNotLanded(f"推库读回不符：库里 max(changes.rev)={got} < 本次 rev_to={rep.rev_to}（导入 #{rep.import_id}）；"
+            raise PushNotLanded(f"推库读回不符：库里 rev 头={got} < 本次 rev_to={rep.rev_to}（导入 #{rep.import_id}）；"
                                 f"先 guji db sync 再重推。")
 
 
@@ -1028,15 +1030,19 @@ def _is_bulk(plan: Plan, tbl: str = "") -> bool:
             and not plan.moves and not plan.old_sha)
 
 
-def _bulk_change(import_id, tbl, ws, rows: list[Row], rev: int):
+def _bulk_change(import_id, tbl, ws, rows: list[Row], rev: int, per_ws: bool = False):
     """整批一条：pk 记行数，new_sha 是全部行 fingerprint 按主键排序后再取 sha256。"""
     fps = "\n".join(fingerprint(r) for r in sorted(rows, key=lambda r: [str(k) for k in r.key]))
-    return ("INSERT INTO changes (rev, import_id, tbl, op, ws, pk, old_sha, new_sha) "
-            "VALUES (?, ?, ?, 'insert', ?, ?, NULL, ?)",
-            [rev, import_id, tbl, ws, json.dumps({"bulk_rows": len(rows)}), sha256(fps.encode())])
+    row = (rev, import_id, tbl, "insert", ws, json.dumps({"bulk_rows": len(rows)}), None, sha256(fps.encode()))
+    if per_ws:
+        return change_stmts([row])
+    return [("INSERT INTO changes (rev, import_id, tbl, op, ws, pk, old_sha, new_sha) "
+             "VALUES (?, ?, ?, 'insert', ?, ?, NULL, ?)",
+             [rev, import_id, tbl, ws, json.dumps({"bulk_rows": len(rows)}), sha256(fps.encode())])]
 
 
-def _change_stmts(import_id, tbl, ws, plan: Plan, ups: list[tuple[int, Row]], dels: list[tuple[int, tuple]]) -> list:
+def _change_stmts(import_id, tbl, ws, plan: Plan, ups: list[tuple[int, Row]], dels: list[tuple[int, tuple]],
+                  per_ws: bool = False) -> list:
     rows = []
     for rev, r in ups:
         rows.append((rev, import_id, tbl, "update" if r.key in plan.old_sha else "insert", ws,
@@ -1046,6 +1052,8 @@ def _change_stmts(import_id, tbl, ws, plan: Plan, ups: list[tuple[int, Row]], de
                      plan.old_sha.get(k), None))
     if not rows:
         return []
+    if per_ws:
+        return change_stmts(rows)
     return insert_stmts("changes", ["rev", "import_id", "tbl", "op", "ws", "pk", "old_sha", "new_sha"], rows)
 
 

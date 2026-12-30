@@ -62,9 +62,30 @@ def rev_guard_sql() -> str:
 
 
 def rev_bump_sql() -> str:
-    """批末更新计数行：?1 新版本。"""
-    return ("INSERT INTO db_meta (key, value) VALUES ('" + REV_HEAD_KEY + "', ?1) "
-            "ON CONFLICT(key) DO UPDATE SET value = excluded.value")
+    """批末更新计数行：?1 本批最大 rev；只增不减（与 Worker 的 REV_BUMP_SQL 相同）。"""
+    return ("INSERT INTO db_meta (key, value) VALUES ('" + REV_HEAD_KEY + "', CAST(?1 AS TEXT)) "
+            "ON CONFLICT (key) DO UPDATE SET value = CAST(MAX(CAST(value AS INTEGER), "
+            "CAST(excluded.value AS INTEGER)) AS TEXT)")
+
+
+#: 库版本表达式：新模式读计数行，没有计数行（旧单表模式）读 max(changes.rev)；COALESCE 惰性，两种模式都对
+REV_HEAD_EXPR = ("COALESCE((SELECT CAST(value AS INTEGER) FROM db_meta WHERE key = '" + REV_HEAD_KEY + "'), "
+                 "(SELECT max(rev) FROM changes), 0)")
+
+
+def is_per_ws(read) -> bool:
+    """库是否已切到分表模式。``read(sql, params)`` → (cols, rows)。"""
+    _, rows = read("SELECT value FROM db_meta WHERE key = ?", [MODE_KEY])
+    return bool(rows) and rows[0][0] == "per_ws"
+
+
+def cutover_rev(read) -> int:
+    """切换时的 rev；没切过为 0。基线小于它的工作区要整拉（旧单表里的账已冻结）。"""
+    _, rows = read("SELECT value FROM db_meta WHERE key = ?", [CUTOVER_KEY])
+    return int(rows[0][0]) if rows else 0
+
+
+
 
 
 def insert_sql(table: str) -> str:

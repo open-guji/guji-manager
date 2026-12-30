@@ -540,8 +540,7 @@ def main(argv=None) -> None:
             sc.ws = ws
 
             def guard(cur, ws=ws, rev=rev):
-                cur.execute("SELECT 1 FROM changes WHERE ws = %s AND rev > %s LIMIT 1", (ws, rev))
-                if cur.fetchone():
+                if cur.conn.changes_since(ws, rev):
                     raise SystemExit(f"{ws} 在 rev {rev} 之后有新写入；重跑本脚本")
 
             # 上面的读已经让连接隐式开了事务；不先结束它，import_scans 的 transaction() 只是个保存点，
