@@ -4,6 +4,12 @@
 
 ## [Unreleased]
 
+## [0.8.222] - 2026-12-30
+
+> 发版说明：2e 出 v0.1 取消并整体迁入 3d（3a 文意判字→只重跑 `char_decide` 升后 3a ★main→3b 标点→3c 专名→3d 一次落 `book-text` 并交 4a 发剩余待审上网），减少首次上站待审库冗余条目。兼容已上站老册与半程书（已发布册 `--republish-keep-text` 不误拦、旧 `seed_admit/` 包可扫描、同书已发布/未发布册混跑精准隔离、`guji launch` 无前缀入口保留）。从 v0.8.221 挑提交切出，#2553 仍不在本版。执行机行为不变。
+
+- PATCH（12-30）：2e 出 v0.1 取消并整体迁入 3d（3a 文意判字→只重跑 `char_decide` 升后 3a ★main→3b 标点→3c 专名→3d 一次落 `book-text` 并交 4a 发剩余待审上网）：新增 `guji text stage-export` 本地暂存导出（支持多册共享 `--out` 合并 `index.json`）；`on_promote` 对未进 `book-text` 的册守门不自动首发待审；`near-wenyi scan --from-pack`、`near-wenyi/wenyi-batch prep --staging --pre-launch`、`wenyi-batch finish` 离线本地人裁保护与 `near-wenyi readback --staging`（兼容 `gate.json` 根目录）；`guji text launch prepare`（由 `feedback` 迁入 `text`）支持一次写入 `punct`/`entity`（默认要求齐备，显式 `--skip-punct-entity` 可跳过，已发布册 `--republish-keep-text` 兼容不误拦）、修复 `--gate-only` 只读判停与 `cmd_launch` 退出码 `2` 透传、预检前移防误改沙箱，并补齐 `ai_hold` 暂不落 AI 批次闸。
+
 ## [0.8.221] - 2026-12-30
 
 > 发版说明：changes（版本账）支持按工作区分表（ch_*），与旧单表并存；库里 db_meta.changes_mode 没设就仍是旧单表，行为不变；请求头新增 x-guji-client。切换另行操作。从 v0.8.220 挑提交切出，#2553 仍不在本版。执行机行为不变。
