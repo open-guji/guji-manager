@@ -412,8 +412,9 @@ def human_by_book_u(db, ws: str, us=None, names=None, only_owner: bool = False) 
 
 
 def admin_stale_same_ballot(v: dict, det: dict) -> bool:
-    """admin 会员投的读者票（level=reader 且尚未 confirmed）、框与列已核过（char_only=True，只是旧账字陈旧）、
-    且书文现字已等于票字：可安全回填 confirmed=1 / consumed=1，不动书文，好让 settle-sync 自然关单。"""
+    """staff 会员（reviewer／editor／admin，见 voter.STAFF_ROLES）投的读者票（level=reader 且尚未 confirmed）、
+    框与列已核过（char_only=True，只是旧账字陈旧）、且书文现字已等于票字：可安全回填 confirmed=1 / consumed=1，
+    不动书文，好让 settle-sync 自然关单。reader 与匿名票一律不自动回填。"""
     td = v.get("_td")
     if not isinstance(td, dict) or not td.get("id") or not td.get("ws"):
         return False
@@ -423,8 +424,8 @@ def admin_stale_same_ballot(v: dict, det: dict) -> bool:
         return False
     if v.get("choice") in NOCHAR_CHOICES or v.get("choice") == "figure":
         return False
-    from .voter import is_member
-    return bool(is_member(v.get("voter")) and str(v.get("role") or "").lower() == "admin")
+    from .voter import STAFF_ROLES, is_member
+    return bool(is_member(v.get("voter")) and str(v.get("role") or "").lower() in STAFF_ROLES)
 
 
 def nothing_to_write(apply: bool, ready: list, cf_same: list, extra: list | None = None) -> bool:
@@ -2336,7 +2337,7 @@ def _run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vo
     (out / "留给collect.tsv").write_text("册\t格\t条目\t档\t字\t理由\n" + "".join("\t".join(str(x) for x in r) + "\n" for r in slow_rows),
                                         encoding="utf-8")
     res["stale_same_admin_planned"] = len(stale_same_admin)
-    if nothing_to_write(apply, ready, cf_same, extra=stale_same_admin):   # 点名格书文已是这个字时 ready 为空、但事件照写（cf_same）；admin 同字票（stale_same_admin）要回填 confirmed/consumed：别在这里提前返回
+    if nothing_to_write(apply, ready, cf_same, extra=stale_same_admin):   # 点名格书文已是这个字时 ready 为空、但事件照写（cf_same）；staff 同字票（stale_same_admin）要回填 confirmed/consumed：别在这里提前返回
         res["out"] = str(out)
         (out / "result.json").write_text(json.dumps(res, ensure_ascii=False, indent=1), encoding="utf-8")
         return res
@@ -2362,7 +2363,7 @@ def _run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vo
     from .decisions_client import DecisionsClient
     dc = DecisionsClient()
     if stale_same_admin:
-        # 框与列已核过（char_only=True）且书文已是票字的 admin 读者票：只回填原票行的 confirmed=1 / consumed=1，不动书文、不造重复事件
+        # 框与列已核过（char_only=True）且书文已是票字的 staff（reviewer/editor/admin）读者票：只回填原票行的 confirmed=1 / consumed=1，不动书文、不造重复事件
         sc_conf = ballot_confirms(stale_same_admin)
         sc_n_conf = sum(dc.confirm_many(w, items) for w, items in sorted(sc_conf.items()))
         sc_cons: dict[tuple[str, str], list[str]] = {}

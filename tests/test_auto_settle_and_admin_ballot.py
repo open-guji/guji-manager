@@ -100,15 +100,18 @@ def _sample_ballot(**overrides):
 
 
 def test_admin_stale_same_ballot_strict_guards():
-    assert LW.admin_stale_same_ballot(_sample_ballot(), {"char_only": True}) is True
+    # staff 会员（admin / editor / reviewer）允许回填
+    for role in ("admin", "editor", "reviewer", "Admin"):
+        assert LW.admin_stale_same_ballot(_sample_ballot(role=role), {"char_only": True}) is True
     # 框／列没核过（非 char_only）：不自动确认
     assert LW.admin_stale_same_ballot(_sample_ballot(), {"char_only": False}) is False
     assert LW.admin_stale_same_ballot(_sample_ballot(), {}) is False
-    # 非 admin（reader / reviewer / editor / anon）：不自动确认
+    # reader、空角色、匿名号：一律不自动确认
     assert LW.admin_stale_same_ballot(_sample_ballot(role="reader"), {"char_only": True}) is False
-    assert LW.admin_stale_same_ballot(_sample_ballot(role="reviewer"), {"char_only": True}) is False
-    assert LW.admin_stale_same_ballot(_sample_ballot(role="editor"), {"char_only": True}) is False
-    assert LW.admin_stale_same_ballot(_sample_ballot(voter="0123456789abcdef"), {"char_only": True}) is False
+    assert LW.admin_stale_same_ballot(_sample_ballot(role=""), {"char_only": True}) is False
+    assert LW.admin_stale_same_ballot(_sample_ballot(role=None), {"char_only": True}) is False
+    assert LW.admin_stale_same_ballot(_sample_ballot(voter="0123456789abcdef", role="admin"), {"char_only": True}) is False
+    assert LW.admin_stale_same_ballot(_sample_ballot(voter="0123456789abcdef", role="anon"), {"char_only": True}) is False
     # 无字票／已确认／非 reader 级／缺 _td：不重复回填
     assert LW.admin_stale_same_ballot(_sample_ballot(choice="unrec"), {"char_only": True}) is False
     assert LW.admin_stale_same_ballot(_sample_ballot(choice="figure"), {"char_only": True}) is False
