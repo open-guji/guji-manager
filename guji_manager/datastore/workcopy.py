@@ -610,15 +610,38 @@ INCR_MAX_CHANGES = 20000
 INCR_MAX_FILES = 400
 
 
+def per_ws_source(src):
+    """库已切到 changes 分表时，返回能读分表的 ``SqlSource``（经 manager 自己的连接，带 x-guji-client 头）；
+    没切（旧单表）或 ``src`` 不是 Worker 数据源返回 None，调用方照旧走 ``src.rows("changes", …)``。"""
+    if hasattr(src, "conn"):
+        return None
+    cache = src.__dict__.setdefault("_per_ws_src", [])
+    if not cache:
+        got = None
+        try:
+            from . import d1conn
+            from .sqlsource import SqlSource
+            conn = d1conn.Conn(d1conn.HttpBackend(getattr(src, "branch", "main"), base=getattr(src, "url", None),
+                                                  token=getattr(src, "token", None)), getattr(src, "branch", "main"))
+            if conn.changes_per_ws():
+                got = SqlSource(conn, conn.branch)
+        except Exception:                                  # noqa: BLE001 —— 探测失败当旧模式，老路径自己会报错
+            got = None
+        cache.append(got)
+    return cache[0]
+
+
 def _change_rows(src, ws: str, rev: int, cap: int) -> list[dict]:
     """库里工作区 ``ws`` 在 ``rev`` 之后的变更记录（tbl、op、pk），至多读 ``cap + 1`` 条。"""
-    if hasattr(src, "conn"):                         # 直连 Postgres（测试、库机器）
-        cur = src.conn.cursor()
-        cur.execute("SELECT tbl, op, pk FROM changes WHERE ws = %s AND rev > %s ORDER BY rev LIMIT %s",
-                    (ws, int(rev), cap + 1))
-        return [{"tbl": t, "op": o, "pk": k} for t, o, k in cur.fetchall()]
+    if hasattr(src, "conn"):                         # 直连中心库（测试、库机器）
+        if src.conn.changes_per_ws() and int(rev) < src.conn.changes_cutover():
+            raise ValueError("changes 已分表，基线早于切换点，需整拉")
+        return [{"tbl": t, "op": o, "pk": k} for t, o, k in
+                src.conn.changes_query(ws, "tbl, op, pk", "rev > %s", [int(rev)], f"ORDER BY rev LIMIT {int(cap) + 1}")]
     out: list[dict] = []
-    for r in src._rows("changes", ws, None, {"since_rev": int(rev)}):
+    ps = per_ws_source(src)
+    it = ps.rows("changes", ws, None, since_rev=int(rev)) if ps is not None else src._rows("changes", ws, None, {"since_rev": int(rev)})
+    for r in it:
         out.append(r)
         if len(out) > cap:
             break
@@ -1645,15 +1668,12 @@ def push(conn, ws_dir: Path, *, actor: str | None, dry_run: bool = False, allow_
 
     def guard(cur):
         if creating:
-            cur.execute("SELECT 1 FROM changes WHERE ws = %s LIMIT 1", (sc.ws,))
-            if cur.fetchone():
+            if cur.conn.changes_any(sc.ws):
                 raise StaleBase(f"中心库里已经有 {sc.ws}；先 guji db pull 再写")
         if shared_writer and sc.ws.startswith(SHARED_PREFIX):
-            cur.execute("SELECT 1 FROM changes WHERE ws = %s LIMIT 1", (sc.ws,))
-            if cur.fetchone():
+            if cur.conn.changes_any(sc.ws):
                 raise SystemExit(f"{sc.ws} 已经发布过，版本不可改；出新版本请开新的工作区")
-        cur.execute("SELECT 1 FROM changes WHERE ws = %s AND rev > %s LIMIT 1", (sc.ws, base))
-        if cur.fetchone():
+        if cur.conn.changes_since(sc.ws, base):
             raise StaleBase(f"工作区 {sc.ws} 在 rev {base} 之后已有别人写入；先 guji db pull 再推")
         if ws_yaml_changed and not creating and not shared_writer and os.environ.get(SHRINK_OK_ENV) != "1":
             cur.execute("SELECT raw FROM workspaces WHERE ws = %s", (sc.ws,))

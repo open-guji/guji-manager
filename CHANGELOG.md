@@ -4,6 +4,13 @@
 
 ## [Unreleased]
 
+## [0.8.221] - 2026-12-30
+
+> 发版说明：changes（版本账）支持按工作区分表（ch_*），与旧单表并存；库里 db_meta.changes_mode 没设就仍是旧单表，行为不变；请求头新增 x-guji-client。切换另行操作。从 v0.8.220 挑提交切出，#2553 仍不在本版。执行机行为不变。
+
+- PATCH（12-30）：changes（版本账）支持按工作区分表（ch_*），与旧单表并存（库里 db_meta.changes_mode 决定，缺省旧单表）：导入、库版本、推库守卫、拉取增量、history、backup、branch 复制、recompute 触发器、各回填脚本都按模式走；请求头带 x-guji-client。上线前行为不变。
+- 新增 `datastore/changes_tables.py`：changes 按工作区分表的表名函数、建表和计数行语句（尚无调用方，上线前行为不变）；请求头加 `x-guji-client`（让 Worker 区分新旧 manager）。
+
 ## [0.8.220] - 2026-12-29
 
 > 发版说明：人裁守卫 `ruling_guard` 补三处漏看（「跳过」「切错」不再盖掉定字、直插库的 `char` 点选行也护）；形近字组定稿口径闸（登记表空着，一条不放）；表内待审候选检出、待审原因 v2。

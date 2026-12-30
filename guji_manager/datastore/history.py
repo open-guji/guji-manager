@@ -43,6 +43,9 @@ def file_history(conn, ws: str, paths: list[str], tables=DEFAULT_TABLES, limit: 
             rows = _rows(cur, "SELECT rev, import_id, at, op, pk, old_sha, new_sha FROM changes "
                               "WHERE tbl = %s AND ws = %s AND json_extract(pk, '$[0]') = %s "
                               "ORDER BY rev DESC LIMIT %s", (tbl, ws, path, int(limit)))
+            rows = list(rows) + _per_ws_rows(conn, ws, tbl, path, limit)
+            rows.sort(key=lambda r: r[0], reverse=True)
+            rows = rows[:int(limit)]
             for rev, iid, at, op, pk, old, new in rows:
                 if isinstance(pk, str):
                     try:
@@ -66,3 +69,46 @@ def file_history(conn, ws: str, paths: list[str], tables=DEFAULT_TABLES, limit: 
             h["actor"] = info["actor"] if info else None
             h["source"] = info["git_commit"] or info["source"] if info else None
     return out
+
+
+def _per_ws_rows(conn, ws: str, tbl: str, path: str, limit: int) -> list:
+    """分表模式：这本书的 ch_ 表只有 rev 主键，按 rev 倒序分页读、在本机筛 tbl 和路径（冷门路径要读完整本书的账）。
+    旧单表模式没有这个表，返回 []。"""
+    if not conn.changes_per_ws():
+        return []
+    t = conn.changes_source(ws)
+    if t is None:
+        return []
+    out: list = []
+    last = None
+    cur = conn.cursor()
+    while len(out) < limit:
+        if last is None:
+            cur.execute(f"SELECT rev, tbl, op, pk FROM {t} ORDER BY rev DESC LIMIT 5000")
+        else:
+            cur.execute(f"SELECT rev, tbl, op, pk FROM {t} WHERE rev < %s ORDER BY rev DESC LIMIT 5000", [last])
+        rows = cur.fetchall()
+        for rev, ctbl, op, pk in rows:
+            if ctbl != tbl:
+                continue
+            try:
+                first = (json.loads(pk) if isinstance(pk, str) else pk)[0]
+            except (ValueError, TypeError, IndexError):
+                continue
+            if first == path:
+                iid, at = _import_of(cur, rev)             # 分表不存 import_id／at：按 imports 的 rev 区间查
+                out.append((rev, iid, at, op, pk, None, None))
+                if len(out) >= limit:
+                    break
+        if len(rows) < 5000:
+            break
+        last = rows[-1][0]
+    return out
+
+
+def _import_of(cur, rev: int):
+    """rev 属于哪次导入：imports 里 rev_from < rev <= rev_to；查不到（空导入、没记区间）回 (None, None)。"""
+    cur.execute("SELECT import_id, COALESCE(finished_at, started_at) FROM imports WHERE rev_from < %s AND rev_to >= %s "
+                "ORDER BY import_id LIMIT 1", [rev, rev])
+    r = cur.fetchone()
+    return (r[0], r[1]) if r else (None, None)

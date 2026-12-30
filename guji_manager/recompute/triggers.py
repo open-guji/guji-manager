@@ -317,10 +317,25 @@ def _rows(conn, sql: str, params) -> list[dict]:
     return [dict(zip(cols, r)) for r in cur.fetchall()]
 
 
+def _ch_rows(conn, ws: str, cols: str, where: str, params, order: bool = True) -> list[dict]:
+    """变更账里 ``ws`` 的行（旧单表／分表两种模式；分表模式连冻结的旧账一起读，按 rev 升序）。"""
+    names = [c.strip() for c in cols.split(",")]
+    if not hasattr(conn, "changes_query"):               # 测试里的简易连接：只有旧单表
+        return _rows(conn, f"SELECT {cols} FROM changes WHERE ws = %s AND ({where})" + (" ORDER BY rev" if order else ""), (ws, *params))
+    rows = conn.changes_query(ws, cols, where, list(params), "ORDER BY rev" if order else "", legacy=True)
+    out = [dict(zip(names, r)) for r in rows]
+    if order:
+        out.sort(key=lambda r: r["rev"])
+    return out
+
+
 def head_rev(conn, ws: str) -> int:
     """这本书在中心库里最新的 rev（下一趟游标的上限）。"""
-    r = _rows(conn, "SELECT max(rev) AS r FROM changes WHERE ws = %s", (ws,))
-    return int((r[0] or {}).get("r") or 0) if r else 0
+    if not hasattr(conn, "changes_query"):
+        r0 = _rows(conn, "SELECT max(rev) AS r FROM changes WHERE ws = %s", (ws,))
+        return int((r0[0] or {}).get("r") or 0) if r0 else 0
+    r = conn.changes_query(ws, "max(rev)", "", [], legacy=True)
+    return max([int(x[0]) for x in r if x[0] is not None] or [0])
 
 
 def scan(conn, ws: str, after: int, upto: int | None = None, *, books=None, exclude=None,
@@ -364,8 +379,7 @@ def scan(conn, ws: str, after: int, upto: int | None = None, *, books=None, excl
         return True
 
     if KIND_PIN in kinds:
-        for r in _rows(conn, "SELECT rev, op, pk FROM changes WHERE tbl = %s AND ws = %s AND rev > %s AND rev <= %s "
-                             "ORDER BY rev", ("verdicts", ws, after, upto)):
+        for r in _ch_rows(conn, ws, "rev, op, pk", "tbl = %s AND rev > %s AND rev <= %s", ("verdicts", after, upto)):
             h = pin_hit(r["rev"], r["pk"])
             if h and keep(h.book):
                 hits.append(h)
@@ -399,8 +413,7 @@ def scan(conn, ws: str, after: int, upto: int | None = None, *, books=None, excl
         sc.leftovers += dleft
     if KIND_YAML in kinds:
         import yaml
-        for r in _rows(conn, "SELECT rev, pk FROM changes WHERE tbl = %s AND ws = %s AND rev > %s AND rev <= %s "
-                             "ORDER BY rev", ("books", ws, after, upto)):
+        for r in _ch_rows(conn, ws, "rev, pk", "tbl = %s AND rev > %s AND rev <= %s", ("books", after, upto)):
             pk = _pk(r["pk"])
             b = str(pk[-1]) if pk else ""
             if not b or not keep(b):
@@ -458,8 +471,7 @@ def glyph_changes(conn, ws: str, after: int, upto: int) -> dict[str, tuple[int, 
     """区间里本书字形库动过的字 → (最后一次的 rev, 引用)。刻例表 pk＝[ws, 字, 实例]；撤库表 pk＝[实例, 时刻]，字查表。"""
     out: dict[str, tuple[int, str]] = {}
     ph = ",".join(["%s"] * len(GLYPH_TABLES))
-    for r in _rows(conn, f"SELECT rev, tbl, op, pk FROM changes WHERE tbl IN ({ph}) AND ws = %s AND rev > %s "
-                         f"AND rev <= %s ORDER BY rev", (*GLYPH_TABLES, ws, after, upto)):
+    for r in _ch_rows(conn, ws, "rev, tbl, op, pk", f"tbl IN ({ph}) AND rev > %s AND rev <= %s", (*GLYPH_TABLES, after, upto)):
         pk = _pk(r["pk"])
         ch, inst = None, None
         if r["tbl"] == "glyph_exemplars" and len(pk) >= 3:
@@ -559,6 +571,21 @@ def rev_times(conn, ws: str, revs) -> dict[int, str]:
     for i in range(0, len(revs), 90):
         part = revs[i:i + 90]
         ph = ",".join(["%s"] * len(part))
-        for r in _rows(conn, f"SELECT rev, at FROM changes WHERE rev IN ({ph})", tuple(part)):
+        if hasattr(conn, "changes_per_ws") and conn.changes_per_ws():
+            # 分表不存入库时刻：取覆盖这个 rev 的那次导入的收尾时刻（imports.rev_from < rev <= rev_to）
+            for rv in part:
+                rows = _rows(conn, "SELECT COALESCE(finished_at, started_at) AS at FROM imports WHERE rev_from < %s AND rev_to >= %s "
+                                   "ORDER BY import_id LIMIT 1", (rv, rv))
+                if rows and rows[0]["at"]:
+                    out[int(rv)] = str(rows[0]["at"])
+            part = [rv for rv in part if int(rv) not in out]
+            if not part:
+                continue
+            ph = ",".join(["%s"] * len(part))
+        if hasattr(conn, "changes_per_ws") and conn.changes_per_ws():       # 没对上的是切换点之前的：冻结的旧单表
+            for r in _rows(conn, f"SELECT rev, at FROM changes WHERE rev IN ({ph})", tuple(part)):
+                out[int(r["rev"])] = str(r["at"])
+            continue
+        for r in _ch_rows(conn, ws, "rev, at", f"rev IN ({ph})", tuple(part), order=False):
             out[int(r["rev"])] = str(r["at"])
     return out
