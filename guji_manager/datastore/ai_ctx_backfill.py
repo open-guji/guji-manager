@@ -181,8 +181,9 @@ def main(argv=None) -> None:
 
             def guard(cur, ws=ws, rev=rev, path=path):
                 # 只看要改的这个文件（全唐文等工作区一直在写别的文件，按整个工作区判会永远过不去）
-                cur.execute("SELECT pk FROM changes WHERE ws = %s AND rev > %s", (ws, rev))
-                for (pk,) in cur.fetchall():
+                if cur.conn.changes_per_ws() and rev < cur.conn.changes_cutover():
+                    raise SystemExit(f"{ws}：changes 已分表，基线 rev {rev} 早于切换点；先 db sync 再重跑")
+                for (pk,) in cur.conn.changes_query(ws, "pk", "rev > %s", [rev]):
                     pk = json.loads(pk) if isinstance(pk, str) else pk
                     if pk and pk[0] == path:
                         raise SystemExit(f"{ws}：{path} 在 rev {rev} 之后有新写入；重跑")

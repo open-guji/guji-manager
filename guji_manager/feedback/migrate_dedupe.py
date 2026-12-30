@@ -205,8 +205,7 @@ def main(argv=None) -> None:
             sc.ws = ws
 
             def guard(cur, ws=ws, rev=rev):
-                cur.execute("SELECT 1 FROM changes WHERE ws = %s AND rev > %s LIMIT 1", (ws, rev))
-                if cur.fetchone():
+                if cur.conn.changes_since(ws, rev):
                     raise SystemExit(f"{ws} 在 rev {rev} 之后有新写入；重跑本脚本")
 
             conn.commit()                    # 见 migrate_v1.main：读过之后要先结束隐式事务

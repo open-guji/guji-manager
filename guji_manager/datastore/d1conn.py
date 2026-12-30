@@ -26,6 +26,7 @@ import random
 import time
 
 from . import d1sql
+from .changes_tables import REV_HEAD_EXPR, changes_table, create_stmt, cutover_rev, is_changes_table, is_per_ws, rev_bump_sql
 
 
 def d1sql_sha(text: str) -> str:
@@ -131,7 +132,7 @@ class SqliteBackend:
         return self.bodies[sha]
 
     def heads(self) -> tuple[int, int]:
-        r = self.db.execute("SELECT COALESCE((SELECT max(rev) FROM changes), 0), "
+        r = self.db.execute(f"SELECT {REV_HEAD_EXPR}, "
                             "COALESCE((SELECT max(import_id) FROM imports), 0)").fetchone()
         return int(r[0]), int(r[1])
 
@@ -328,7 +329,7 @@ class HttpBackend:
             return read_chunked(fetch, sql, e)
 
     def heads(self) -> tuple[int, int]:
-        _, rows = self.read("SELECT COALESCE((SELECT max(rev) FROM changes), 0), "
+        _, rows = self.read(f"SELECT {REV_HEAD_EXPR}, "
                             "COALESCE((SELECT max(import_id) FROM imports), 0)", [])
         return int(rows[0][0]), int(rows[0][1])
 
@@ -408,6 +409,64 @@ class Conn:
     # psycopg 兼容
     def cursor(self):
         return Cursor(self)
+
+    def changes_per_ws(self) -> bool:
+        """库是否已切到 changes 分表模式（读 db_meta.changes_mode，一个连接里只读一次）。"""
+        if getattr(self, "_per_ws", None) is None:
+            self._per_ws = is_per_ws(self.backend.read)
+        return self._per_ws
+
+    def changes_cutover(self) -> int:
+        if getattr(self, "_cutover", None) is None:
+            self._cutover = cutover_rev(self.backend.read)
+        return self._cutover
+
+    def changes_tables_list(self) -> list[str]:
+        """库里全部 ch_ 分表名。"""
+        _, rows = self.backend.read("SELECT name FROM sqlite_master WHERE type = 'table' AND name GLOB 'ch_*' ORDER BY name", [])
+        return [r[0] for r in rows if is_changes_table(r[0])]
+
+    def changes_query(self, ws: str, cols: str, where: str = "", params=(), tail: str = "", *, legacy: bool = False) -> list:
+        """读工作区 ws 的变更账（两种模式都对）：``SELECT cols FROM <账> WHERE ws = ? [AND where] [tail]``。
+        分表模式表还没建（这个工作区没有过变更）返回 []。``where`` 里用 %s 占位。
+        ``legacy=True``：分表模式下再读冻结的旧单表 ``changes``（切换点之前的账），结果排在前面（rev 更小）。"""
+        out: list = []
+        srcs = []
+        if legacy and self.changes_per_ws():
+            srcs.append("changes")
+        t = self.changes_source(ws)
+        if t is not None:
+            srcs.append(t)
+        for t in srcs:
+            cur = self.cursor()
+            cur.execute(f"SELECT {cols} FROM {t} WHERE ws = %s" + (f" AND ({where})" if where else "") + (f" {tail}" if tail else ""),
+                        [ws, *params])
+            out += cur.fetchall()
+        return out
+
+    def changes_since(self, ws: str, rev: int) -> bool:
+        """rev 之后这个工作区有没有新变更。分表模式下基线早于切换点（旧账已冻结）一律算有，让调用方整拉／重读。"""
+        if self.changes_per_ws() and int(rev) < self.changes_cutover():
+            return True
+        return bool(self.changes_query(ws, "1", "rev > %s", [int(rev)], "LIMIT 1"))
+
+    def changes_any(self, ws: str) -> bool:
+        """这个工作区在库里有没有过任何变更（分表模式还要看冻结的旧单表）。"""
+        if self.changes_query(ws, "1", "", [], "LIMIT 1"):
+            return True
+        if self.changes_per_ws():
+            cur = self.cursor()
+            cur.execute("SELECT 1 FROM changes WHERE ws = %s LIMIT 1", [ws])
+            return bool(cur.fetchall())
+        return False
+
+    def changes_source(self, ws: str) -> str | None:
+        """工作区 ws 的变更账来源：旧模式 ``changes``；分表模式 ``ch_…``，表还不存在返回 None（没有变更）。"""
+        if not self.changes_per_ws():
+            return "changes"
+        t = changes_table(ws)
+        _, rows = self.backend.read("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", [t])
+        return t if rows else None
 
     def execute(self, sql, params=None):
         cur = Cursor(self)
@@ -629,6 +688,22 @@ def insert_stmts(tbl: str, cols: list[str], rows: list, *, conflict: str = "") -
         size += len(enc.encode()) + 1
     if part:
         out.append((sql, ["[" + ",".join(part) + "]"]))
+    return out
+
+
+def change_stmts(rows: list) -> list:
+    """把若干 changes 行（rev, import_id, tbl, op, ws, pk, old_sha, new_sha）写进各自工作区的分表：
+    每个表一句建表（已存在不写）＋一句 json_each 以外的多行插入由调用方 ``insert_stmts`` 完成，这里给出
+    (表名 → 行) 的分组和末尾的计数行更新。返回 [(sql, params), …]。"""
+    by: dict[str, list] = {}
+    for r in rows:
+        by.setdefault(changes_table(r[4]), []).append(r)
+    out: list = []
+    for t, rs in by.items():
+        out.append((create_stmt(t), []))
+        out += insert_stmts(t, ["rev", "import_id", "tbl", "op", "ws", "pk", "old_sha", "new_sha"], rs)
+    if rows:
+        out.append((rev_bump_sql(), [max(r[0] for r in rows)]))
     return out
 
 

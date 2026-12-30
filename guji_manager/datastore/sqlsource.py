@@ -20,13 +20,17 @@ class SqlSource:
         cur.execute("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'changes'")
         if not cur.fetchone():
             return 0
-        cur.execute("SELECT coalesce(max(rev), 0) FROM changes")
+        from .changes_tables import REV_HEAD_EXPR
+        cur.execute(f"SELECT {REV_HEAD_EXPR}")
         return int(cur.fetchone()[0])
 
     def rows(self, table: str, ws: str | None = None, cols: Iterable[str] | None = None,
              **filters) -> Iterator[dict]:
         if not table.replace("_", "").isalnum():
             raise ValueError(f"表名不对：{table}")
+        if table == "changes" and ws is not None:
+            yield from self._changes_rows(ws, cols, filters)
+            return
         conds, args = [], []
         if ws is not None:
             filters = {"ws": ws, **filters}
@@ -73,6 +77,39 @@ class SqlSource:
                 d["raw"] = self.conn.backend.get_body(d["sha256"])
             yield d
 
+    def _changes_rows(self, ws: str, cols, filters) -> Iterator[dict]:
+        """变更账按工作区读（旧单表／分表两种模式）。``since_rev``：rev 之后；``tbl``：只要这些表的行。
+        分表模式下基线早于切换点（旧账已冻结）抛 ValueError，调用方（_remote_delta）退回整拉。"""
+        since = int(filters.get("since_rev", 0) or 0)
+        if self.conn.changes_per_ws() and since < self.conn.changes_cutover():
+            raise ValueError("changes 已分表，基线早于切换点，需整拉")
+        t = self.conn.changes_source(ws)
+        if t is None:
+            return
+        what = "*" if cols is None else ", ".join(f'"{c}"' for c in cols)
+        if cols is not None and "rev" not in cols:
+            what += ', "rev"'
+        conds, args = ["ws = %s", "rev > %s"], [ws]
+        tbls = filters.get("tbl")
+        if tbls is not None:
+            tbls = [tbls] if isinstance(tbls, str) else list(tbls)
+            conds.append("tbl IN (" + ", ".join(["%s"] * len(tbls)) + ")")
+        last = since
+        cur = self.conn.cursor()
+        while True:
+            cur.execute(f"SELECT {what} FROM {t} WHERE " + " AND ".join(conds) + " ORDER BY rev LIMIT 2000",
+                        [ws, last, *(tbls or [])])
+            names = [d[0] for d in cur.description or []]
+            rows = cur.fetchall()
+            for r in rows:
+                d = dict(zip(names, r))
+                last = d["rev"]
+                if cols is not None and "rev" not in cols:
+                    d.pop("rev")
+                yield d
+            if len(rows) < 2000:
+                return
+
     def _pk(self, table: str) -> tuple[list[str], str | None]:
         """表的主键列（按键序）和主键索引名；查不到（没有主键、PRAGMA 不可用）回空，调用方退回 rowid 分页。"""
         cache = self.__dict__.setdefault("_pk_cache", {})
@@ -93,10 +130,10 @@ class SqlSource:
         return cache[table]
 
     def changes_since(self, ws: str, rev: int, limit: int = 1) -> int:
-        cur = self.conn.cursor()
-        cur.execute("SELECT count(*) FROM (SELECT 1 FROM changes WHERE ws = %s AND rev > %s LIMIT %s) t",
-                    (ws, int(rev), limit))
-        return int(cur.fetchone()[0])
+        if self.conn.changes_per_ws() and int(rev) < self.conn.changes_cutover():
+            return limit                               # 基线早于切换点：当作有改动
+        rows = self.conn.changes_query(ws, "1", "rev > %s", [int(rev)], f"LIMIT {int(limit)}")
+        return len(rows)
 
     def fetch_blobs(self, shas, bucket: str = "main", workers: int = 8, ext: str = "png",
                     skip_missing: bool = False):

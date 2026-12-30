@@ -11,7 +11,8 @@ from __future__ import annotations
 
 import re
 
-from .d1conn import insert_rows
+from .changes_tables import COLUMNS as CH_COLS, REV_HEAD_EXPR, REV_HEAD_KEY, changes_table, create_stmt, is_changes_table
+from .d1conn import change_stmts, insert_rows
 
 PAGE = 1000
 
@@ -68,6 +69,12 @@ def _stub(src, dst, wss: list[str], cap: int) -> None:
                         [[iid, "branch-copy-stub", cap, cap]], conflict="ON CONFLICT DO NOTHING")
         rows = [[max(1, cap - i), iid or None, "_branch_copy", "update", w, '{"bulk_rows": 0}']
                 for i, w in enumerate(wss)]
+        if src.changes_per_ws():            # 主库已分表：占位行进各工作区自己的 ch_ 表，计数行对齐到 cap
+            for r in rows:
+                for sql, p in change_stmts([(r[0], r[1], r[2], r[3], r[4], r[5], None, None)]):
+                    dst.cursor().execute(sql, p)
+            dst.cursor().execute("UPDATE db_meta SET value = %s WHERE key = %s", (str(cap), REV_HEAD_KEY))
+            return
         insert_rows(dst, '"changes"', ['"rev"', '"import_id"', '"tbl"', '"op"', '"ws"', '"pk"'], rows,
                     conflict="ON CONFLICT DO NOTHING")
 
@@ -100,11 +107,9 @@ def _reuse(src, dst, wss: list[str], tables, cap: int) -> dict:
     if cap <= mark:
         return stats
     # main 上这段时间删掉的行：按 changes 里 op=delete 的主键删
-    scur = src.cursor()
-    scur.execute("SELECT tbl, pk FROM changes WHERE ws = ANY(%s) AND rev > %s AND rev <= %s AND op = 'delete'",
-                 (wss, mark, cap))
     pkc: dict[str, list[str]] = {}
-    for t, pk in scur.fetchall():
+    dels = [r for w in wss for r in src.changes_query(w, "tbl, pk", "rev > %s AND rev <= %s AND op = 'delete'", [mark, cap])]
+    for t, pk in dels:
         if t not in tables:
             continue
         pkc.setdefault(t, _pkcols(dst, t))
@@ -134,6 +139,10 @@ def _reuse(src, dst, wss: list[str], tables, cap: int) -> dict:
             stats[t] = n
     with dst.transaction():
         dst.cursor().execute("DELETE FROM changes WHERE tbl = '_branch_copy'")
+        if src.changes_per_ws():
+            for w in wss:
+                if dst.changes_source(w):
+                    dst.cursor().execute(f"DELETE FROM {changes_table(w)} WHERE tbl = '_branch_copy'")
     _stub(src, dst, wss, cap)
     _set_mark(dst, cap)
     return stats
@@ -153,7 +162,7 @@ def copy_workspaces(src, dst, wss: list[str], *, with_changes: bool = False, reu
     """把 ``wss`` 这些工作区从 ``src``（main）复制到 ``dst``（空的实验分支库；``reuse`` 时是已复制过的库，只补差异）。返回各表行数。"""
     stats: dict[str, int] = {}
     cur = src.cursor()
-    cur.execute("SELECT COALESCE(max(rev), 0) FROM changes")
+    cur.execute(f"SELECT {REV_HEAD_EXPR}")
     cap = int(cur.fetchone()[0])
     # 只复制两边都有的列：线上 main 有改名留下的旧列（events.payload_old／target_old，全 NULL），
     # 新分支按 schema_d1.sql 建、没有这些列，照搬 main 的列名会整批 INSERT 失败（11-30 GUJI-779）。
@@ -198,8 +207,20 @@ def copy_workspaces(src, dst, wss: list[str], *, with_changes: bool = False, reu
                                  "先 guji db branch delete 再重开；反复出现报 GM2")
         done.update(need)
 
-    stats["changes"] = _copy(src, dst, "changes", tables["changes"], "ws = ANY(%s) AND rev <= %s", [wss, cap],
-                             before=_imports_for)
+    if src.changes_per_ws():
+        stats["changes"] = 0
+        for w in wss:
+            ct = changes_table(w)
+            if not src.changes_source(w):
+                continue
+            dst.cursor().execute(create_stmt(ct))
+            ic = CH_COLS.index("import_id")
+            tables[ct] = list(CH_COLS)
+            stats["changes"] += _copy(src, dst, ct, tables[ct], "rev <= %s", [cap], before=_imports_for)
+        dst.cursor().execute("UPDATE db_meta SET value = %s WHERE key = %s", (str(cap), REV_HEAD_KEY))
+    else:
+        stats["changes"] = _copy(src, dst, "changes", tables["changes"], "ws = ANY(%s) AND rev <= %s", [wss, cap],
+                                 before=_imports_for)
     stats.setdefault("imports", 0)
     return stats
 
@@ -213,10 +234,15 @@ def estimate_copy_rows(src, wss: list[str], *, with_changes: bool = False) -> di
     cur = src.cursor()
     out: dict[str, int] = {}
     for t, cols in _tables(cur):
-        if "ws" not in cols or t in ("imports",) or (t == "changes" and not with_changes):
+        if "ws" not in cols or t in ("imports",) or (t == "changes" and not with_changes) or is_changes_table(t):
             continue
         cur.execute(f'SELECT count(*) FROM "{t}" WHERE ws = ANY(%s)', (wss,))
         n = int(cur.fetchone()[0])
         if n:
             out[t] = n
+    if with_changes and src.changes_per_ws():
+        for w in wss:
+            if src.changes_source(w):
+                cur.execute(f"SELECT count(*) FROM {changes_table(w)}")
+                out["changes"] = out.get("changes", 0) + int(cur.fetchone()[0])
     return out

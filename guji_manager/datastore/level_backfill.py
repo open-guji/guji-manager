@@ -214,8 +214,9 @@ def main(argv=None) -> None:
             nrows = sum(len(rows) for _, _, rows in todo)
 
             def guard(cur, ws=ws, rev=rev, pset=pset):
-                cur.execute("SELECT pk FROM changes WHERE ws = %s AND rev > %s", (ws, rev))
-                for (pk,) in cur.fetchall():
+                if cur.conn.changes_per_ws() and rev < cur.conn.changes_cutover():
+                    raise SystemExit(f"{ws}：changes 已分表，基线 rev {rev} 早于切换点；先 db sync 再重跑")
+                for (pk,) in cur.conn.changes_query(ws, "pk", "rev > %s", [rev]):
                     pk = json.loads(pk) if isinstance(pk, str) else pk
                     if pk and pk[0] in pset:
                         raise SystemExit(f"{ws}：{pk[0]} 在 rev {rev} 之后有新写入；重跑")

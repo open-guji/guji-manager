@@ -1236,7 +1236,8 @@ def _skeleton_body(ws: str, ws_dir: Path, db, data_dir) -> Path:
     data.mkdir(parents=True, exist_ok=True)
     _refuse_real_workspace(data)
     # 每趟重置状态：全局 rev＝库里此刻最新（push --only 的守卫只看这之后范围内有没有人改过；rev 0 会撞「整批导入」）
-    rev = q(db, "SELECT COALESCE(max(rev), 0) AS r FROM changes")[0]["r"]
+    from .datastore.changes_tables import REV_HEAD_EXPR
+    rev = q(db, f"SELECT {REV_HEAD_EXPR} AS r")[0]["r"]
     (data / ".central-state.json").write_text(json.dumps({"ws": ws, "rev": int(rev), "base": {}, SKELETON_KEY: True}), encoding="utf-8")
     have = {r["src_path"] for r in q(db, "SELECT src_path FROM source_files WHERE ws = ? AND src_path IN "
                                          "('config/codepoints.yaml', 'config/book_defaults.yaml', 'config/volume_fold_hold.jsonl')", [ws])}

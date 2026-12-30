@@ -23,6 +23,7 @@ gzip 后各存一个文件；``manifest.json`` 记每张表的列、行数、哈
 
 from __future__ import annotations
 
+from .changes_tables import is_changes_table
 import bisect
 import gzip
 import hashlib
@@ -192,6 +193,11 @@ def _digest_rows(lines) -> tuple[int, str]:
 APPEND_ONLY = {"changes", "imports"}
 
 
+def _append_only(t: str) -> bool:
+    """changes 分表（ch_*）同 changes：只追加、主键 rev 即 rowid。"""
+    return t in APPEND_ONLY or is_changes_table(t)
+
+
 def _first_open(cur, rows) -> int:
     """imports 里第一条还没收尾（finished_at 空）的 import_id；都收尾了给个大数。"""
     cur.execute("SELECT MIN(import_id) FROM imports WHERE finished_at IS NULL")
@@ -214,14 +220,14 @@ def dump(conn, workdir: Path | None = None) -> tuple[dict[str, Path], dict]:
         for t in todo:
             cols[t] = _columns(cur, t)
             tf = got.get(t)
-            if tf is not None and t in APPEND_ONLY:
-                keep = rev[0] if t == "changes" else min(rev[1], _first_open(cur, None)) - 1
+            if tf is not None and _append_only(t):
+                keep = rev[0] if (t == "changes" or is_changes_table(t)) else min(rev[1], _first_open(cur, None)) - 1
                 tf.truncate_after(keep)
                 tf.fill(cur, t, cols[t], tf.last_rowid())
             else:
                 if tf is not None:
                     tf.drop()
-                tf = got[t] = _TableFile(work / f"{t}.jsonl", track=t in APPEND_ONLY)
+                tf = got[t] = _TableFile(work / f"{t}.jsonl", track=_append_only(t))
                 tf.fill(cur, t, cols[t])
             print(f"  {t}: {tf.n} 行", file=sys.stderr, flush=True)
         now = conn.heads()
@@ -231,7 +237,11 @@ def dump(conn, workdir: Path | None = None) -> tuple[dict[str, Path], dict]:
         # 导的过程中有人写了（D1 没有快照读）：只重导这段时间 changes 记到的表；changes、imports 只补新行
         cur.execute("SELECT DISTINCT tbl FROM changes WHERE rev > %s", (rev[0],))
         touched = {r[0] for r in cur.fetchall()} | APPEND_ONLY
-        todo = [t for t in _tables(cur) if t in touched]
+        alltabs = _tables(cur)
+        for ct in (t for t in alltabs if is_changes_table(t)):      # 分表模式：各工作区自己的账
+            cur.execute(f"SELECT DISTINCT tbl FROM {ct} WHERE rev > %s", (rev[0],))
+            touched |= {r[0] for r in cur.fetchall()}
+        todo = [t for t in alltabs if t in touched or is_changes_table(t)]
         rev = now
     if not consistent:
         print(f"  ⚠ 导了 {MAX_ROUNDS} 轮库还在被写，照样收尾：各表是 rev {start[0]}–{rev[0]} 之间不同时刻的样子"
@@ -282,6 +292,11 @@ def restore(conn, files: dict[str, bytes], man: dict) -> None:
         raise SystemExit(f"不认识的备份格式 {man.get('format')}（认得 {FORMATS}）")
     cur = conn.cursor()
     have = set(_tables(cur))
+    from .changes_tables import create_stmt
+    for t in sorted(set(man["tables"]) - have):          # changes 分表（ch_*）按名字现建，不在 schema_d1.sql 里
+        if is_changes_table(t):
+            conn.execute(create_stmt(t))
+            have.add(t)
     missing = sorted(set(man["tables"]) - have)
     if missing:
         raise SystemExit(f"目标库缺表 {missing[:5]}：先用同版本 schema_d1.sql 建表")
