@@ -20,6 +20,8 @@ SKIP = {
     "pending_vol_at": "触发器维护，恢复时自动重建",
     "text_decision_change": "触发器维护的变更账",
 }
+# 按书号（不按 ws）存的表：读者讨论回帖等。归档时按 book 取，跟 ws 表一起导出、核对、恢复
+BOOK_TABLES = ("web_inbox", "discuss_reply")
 _M = 1 << 256
 
 
@@ -85,11 +87,20 @@ def _cols(conn, t: str) -> list[str]:
     return [r[1] for r in _q(conn, f'PRAGMA table_xinfo("{t}")') if r[6] == 0]
 
 
-def _rows(conn, t: str, cols: list[str], ws: str, page: int = 2000):
+def book_tables(conn) -> list[str]:
+    have = {r[0] for r in _q(conn, "SELECT name FROM sqlite_master WHERE type='table'")}
+    return [t for t in BOOK_TABLES if t in have]
+
+
+def _rows(conn, t: str, cols: list[str], ws: str, page: int = 2000, books: list[str] | None = None):
     sel = ", ".join(f'"{c}"' for c in cols)
     last = -1
+    if t in BOOK_TABLES:
+        cond, args = f'book IN ({",".join("?" * len(books or [ws]))})', list(books or [ws])
+    else:
+        cond, args = "ws = ?", [ws]
     while True:
-        rs = _q(conn, f'SELECT rowid, {sel} FROM "{t}" WHERE ws = ? AND rowid > ? ORDER BY rowid LIMIT {page}', [ws, last])
+        rs = _q(conn, f'SELECT rowid, {sel} FROM "{t}" WHERE {cond} AND rowid > ? ORDER BY rowid LIMIT {page}', [*args, last])
         if not rs:
             return
         for r in rs:
@@ -108,17 +119,18 @@ def _pack(lines) -> tuple[bytes, int, int]:
     return buf.getvalue(), n, h
 
 
-def export_book(conn, ws: str, store, prefix: str, tables: list[str] | None = None) -> dict:
+def export_book(conn, ws: str, store, prefix: str, tables: list[str] | None = None, books: list[str] | None = None) -> dict:
     """按表导出，写 <prefix>/<表>.jsonl.gz 和 manifest.json，返回 manifest。表为空也记（rows=0，不写文件）。"""
     man: dict = {}
-    for t in tables or ws_tables(conn):
+    books = books or [ws]
+    for t in tables or [*ws_tables(conn), *book_tables(conn)]:
         cols = _cols(conn, t)
-        data, n, h = _pack(_line(r) for r in _rows(conn, t, cols, ws))
+        data, n, h = _pack(_line(r) for r in _rows(conn, t, cols, ws, books=books))
         if n:
             store.put(_k(prefix, f"{t}.jsonl.gz"), data)
         man[t] = {"cols": cols, "rows": n, "sum_sha256": format(h, "064x"), "gz_bytes": len(data) if n else 0,
                   "sha256_gz": hashlib.sha256(data).hexdigest() if n else ""}
-    man["_meta"] = {"ws": ws, "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "skipped": SKIP}
+    man["_meta"] = {"ws": ws, "books": books, "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "skipped": SKIP}
     store.put(_k(prefix, "manifest.json"), json.dumps(man, ensure_ascii=False, indent=1).encode())
     return man
 
@@ -159,7 +171,7 @@ def restore_book(conn, store, prefix: str, *, commit=None) -> dict:
     if bad:
         raise ValueError(f"归档本身没通过核对，不恢复：{bad}")
     man = json.loads(store.get(_k(prefix, "manifest.json")))
-    ws = man["_meta"]["ws"]
+    ws, books = man["_meta"]["ws"], man["_meta"].get("books") or [man["_meta"]["ws"]]
     # 先灌 workspaces 等被外键指的表：manifest 里 workspaces 排在字母序后面，所以单独提前
     order = sorted((t for t in man if t != "_meta"), key=lambda t: (t != "workspaces", t))
     for t in order:
@@ -178,8 +190,21 @@ def restore_book(conn, store, prefix: str, *, commit=None) -> dict:
     for t in order:
         m = man[t]
         h = n = 0
-        for r in _rows(conn, t, m["cols"], ws):
+        for r in _rows(conn, t, m["cols"], ws, books=books):
             h = (h + int.from_bytes(hashlib.sha256(_line(r)).digest(), "big")) % _M
             n += 1
         res[t] = "ok" if (n == m["rows"] and format(h, "064x") == m["sum_sha256"]) else f"行数 {n}/{m['rows']}，哈希{'对' if format(h, '064x') == m['sum_sha256'] else '不对'}"
     return res
+
+
+def delete_book(conn, ws: str, books: list[str] | None = None) -> dict[str, int]:
+    """删本库里这本书的行（ws 表＋按书号的表）。只给本机节点／测试库用；线上删要用户定，且先登记 archived_book（触发器据此不写删除账）。"""
+    n = {}
+    for t in sorted([*ws_tables(conn), *book_tables(conn)], key=lambda x: x == "workspaces"):   # 被外键指的 workspaces 最后删
+        if t in BOOK_TABLES:
+            bs = books or [ws]
+            cur = conn.execute(f'DELETE FROM "{t}" WHERE book IN ({",".join("?" * len(bs))})', bs)
+        else:
+            cur = conn.execute(f'DELETE FROM "{t}" WHERE ws = ?', [ws])
+        n[t] = cur.rowcount
+    return n
