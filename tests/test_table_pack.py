@@ -67,3 +67,30 @@ def test_table_without_pages_is_refused():
 def test_unread_character_is_left_as_a_square():
     char, _, todo = P.page_pack(7, _chars(7, {(1, 1): [1]}), None, None, CANVAS)
     assert char["columns"][0]["cells"][0]["c"] == "□" and todo["unread"] == ["7:1010101:1"]
+
+
+def _reads(page, rows):
+    return {"table_order": {"cells": [], "reads": [{"id": f"11:{page}:{k}", "char": c, "gap": g, "same": s, **({"pin": True} if p else {})}
+                                                  for k, (c, g, s, p) in rows.items()]}}
+
+
+def test_release_only_confident_and_pinned_chars():
+    chars = _chars(7, {(1, 1): [3], (1, 2): [1]})
+    order = _reads(7, {"1010101:1": ("甲", 0.9, True, False), "1010101:2": ("乙", 0.1, True, False), "1010101:3": ("丙", 0.9, False, False),
+                       "1010201:1": ("丁", 0.0, False, True)})
+    char, _, todo = P.page_pack(7, chars, order, None, CANVAS, release=0.4)
+    got = {c["pos"][:2][1]: [(x["c"], x.get("pending_reason")) for x in c["cells"]] for c in char["columns"]}
+    assert got == {1: [("甲", None), ("乙", "table_unreviewed"), ("丙", "table_unreviewed")], 2: [("丁", None)]}
+    assert todo["pending"] == ["7:1010101:2", "7:1010101:3"]
+    old, _, t0 = P.page_pack(7, chars, order, None, CANVAS)                       # 不给 release：旧做法，认出什么写什么
+    assert all("pending_reason" not in x for c in old["columns"] for x in c["cells"]) and "pending" not in t0
+
+
+def test_unbound_pin_cell_is_all_pending_and_missing_read_is_pending():
+    chars = _chars(7, {(1, 1): [1], (1, 2): [1]})
+    chars["table_layout"]["unbound_pins"] = [{"event": "e", "at": [1, 1, 2], "why": "box_moved"}]
+    order = _reads(7, {"1010101:1": ("甲", 0.9, True, False), "1010201:1": ("乙", 0.9, True, False)})
+    char, _, _ = P.page_pack(7, chars, order, None, CANVAS, release=0.4)
+    assert [x.get("pending_reason") for c in char["columns"] for x in c["cells"]] == [None, "table_unreviewed"]
+    char, _, todo = P.page_pack(7, _chars(7, {(1, 1): [1]}), None, None, CANVAS, release=0.4)
+    assert char["columns"][0]["cells"][0] == {"a": "7:1010101:1", "c": "□", "pending_reason": "table_unreviewed"} and todo["unread"] == todo["pending"]

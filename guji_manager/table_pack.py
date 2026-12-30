@@ -39,8 +39,21 @@ def _lines(cell: dict, order: dict | None, ids: dict[int, list[str]]) -> list[di
     return new
 
 
-def page_pack(page: int, chars: dict, order: dict | None, match: dict | None, canvas: dict) -> tuple[dict, dict, dict]:
-    """一页 → ``(char 的一页, cord 的一页, 待看)``。``待看``：没认出来的字、没字框的字。"""
+PENDING = "table_unreviewed"        # 待审原因（cv 码表 `pending_reasons.json`）：表格里机器认的字，没到放行的线
+
+
+def released(read: dict | None, gap: float) -> bool:
+    """这个字放不放行（直接当定下的字写进书文）：人裁钉住的，或两路认字一致、合分比第二名高出 ``gap`` 以上的。
+    其余的字写成待审（``pending_reason``，带机器暂定的字）。依据：史記三册 6,164 个这样的字只有 8 个与金标不同（2026-12-29 量）。"""
+    return bool(read) and (bool(read.get("pin")) or (bool(read.get("same")) and float(read.get("gap", 0)) >= gap))
+
+
+def page_pack(page: int, chars: dict, order: dict | None, match: dict | None, canvas: dict, release: float | None = None) -> tuple[dict, dict, dict]:
+    """一页 → ``(char 的一页, cord 的一页, 待看)``。``待看``：没认出来的字、没字框的字。
+
+    ``release`` 给了（两路合分的分差门槛，缺省不给＝旧做法：认出什么写什么）：只放行 ``released`` 的字，其余写成待审格
+    （``pending_reason``，``c`` 是机器暂定的字，没认出写 □），格号记进 ``待看["pending"]``。人裁钉住的格（``table_order``
+    的 ``reads[].pin``）永远放行；钉与现在的格线对不上的格（``table_layout.unbound_pins``）里的字一律待审。"""
     lay, idx = chars["table_layout"], chars["table_char_index"]
     W = float((lay.get("image_size") or [canvas["width"]])[0])
     k = canvas["width"] / W
@@ -51,10 +64,12 @@ def page_pack(page: int, chars: dict, order: dict | None, match: dict | None, ca
     od = _open(order, "table_order")
     said |= {r["id"]: r["char"] for r in od.get("reads") or [] if r.get("char")}
     moved = {(o["tab"], *o["at"]): o for o in od.get("cells") or []}
+    reads = {r["id"]: r for r in od.get("reads") or []}
+    unbound = {tuple(u["at"]) for u in lay.get("unbound_pins") or []}
 
     def box(x0, y0, x1, y1):
         return [round((W - x1) * k), round(y0 * k), max(1, round((x1 - x0) * k)), max(1, round((y1 - y0) * k))]
-    cols, boxes, tabs, areas, todo = [], [], [], [], {"unread": [], "nobox": []}
+    cols, boxes, tabs, areas, todo = [], [], [], [], {"unread": [], "nobox": [], **({"pending": []} if release is not None else {})}
     for t in lay.get("tables") or []:
         cells = []
         for cell in t["cells"]:
@@ -70,6 +85,9 @@ def page_pack(page: int, chars: dict, order: dict | None, match: dict | None, ca
                     if i not in said:
                         todo["unread"].append(a)
                     x = {"a": a, "c": said.get(i) or "□"}
+                    if release is not None and ((t["tab"], row, tier) in unbound or not released(reads.get(i), release)):
+                        x["pending_reason"] = PENDING
+                        todo["pending"].append(a)
                     if ln["note"] and n >= ln["note"]:
                         x["lane"] = "solo"
                     if (ln["seg"] or 1) > 1:
@@ -143,13 +161,14 @@ def tops(defs: list[dict], pages: list[dict]) -> list[dict]:
     return out
 
 
-def build(text_id: str, vol: str, defs: list[dict], products: dict[int, tuple], canvases: dict[int, dict]) -> tuple[dict, dict, dict]:
-    """整册：``products[页] = (table_chars, table_order, glyph_match)`` → ``(char, cord, 报告)``。"""
-    pages, cords, rep = [], [], {"unread": [], "nobox": [], "carried": []}
+def build(text_id: str, vol: str, defs: list[dict], products: dict[int, tuple], canvases: dict[int, dict],
+          release: float | None = None) -> tuple[dict, dict, dict]:
+    """整册：``products[页] = (table_chars, table_order, glyph_match)`` → ``(char, cord, 报告)``。``release`` 见 ``page_pack``。"""
+    pages, cords, rep = [], [], {"unread": [], "nobox": [], "carried": [], **({"pending": []} if release is not None else {})}
     want = [p for d in defs for p in span(d)]
     rep["missing"] = [p for p in sorted(set(want)) if p not in products or p not in canvases]
     for p in sorted(set(want) - set(rep["missing"])):
-        a, b, todo = page_pack(p, *products[p], canvases[p])
+        a, b, todo = page_pack(p, *products[p], canvases[p], release)
         if not a["tables"]:
             rep["missing"].append(p)
             continue
@@ -157,6 +176,8 @@ def build(text_id: str, vol: str, defs: list[dict], products: dict[int, tuple], 
         cords.append(b)
         rep["unread"] += todo["unread"]
         rep["nobox"] += todo["nobox"]
+        if release is not None:
+            rep["pending"] += todo["pending"]
     rep["carried"] = carry_notes(pages, defs)
     char = {"$schema": CHAR_V09, "version": "0.1.0", "book_id": text_id, "volume": int(vol), "u_max": 0, "tables": tops(defs, pages), "pages": pages}
     return char, {"$schema": CORD_V05, "book_id": text_id, "volume": int(vol), "pages": cords}, rep
