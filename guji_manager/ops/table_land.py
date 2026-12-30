@@ -47,6 +47,35 @@ def load_pack(d: Path, stem: str) -> tuple[dict, dict, list]:
     return out[0], out[1], json.loads(f.read_text(encoding="utf-8")) if f else []
 
 
+def collect_table_pending(char: dict, pages: list[int] | set[int]) -> list[dict]:
+    """扫描刚落进书文的表格页（``kind == "table"``），提取缺字/无法识别的格位供开待审单。
+    只收确定异常（空字、□、▣、〓 或带 ``unk``），不把正常表内字批量灌进待审。"""
+    want = set(pages)
+    todo: list[dict] = []
+    for pg in char.get("pages") or []:
+        if pg.get("page") not in want:
+            continue
+        for col in pg.get("columns") or []:
+            if col.get("kind") != "table":
+                continue
+            for cell in col.get("cells") or []:
+                if not isinstance(cell, dict):
+                    continue
+                ch = str(cell.get("c") or "")
+                unk = cell.get("unk")
+                if ch in ("", "□", "▣", "〓") or unk:
+                    reason = "ref_lacuna" if ch in ("", "□", "▣", "〓") else "lib_unrecognized"
+                    todo.append({
+                        "cell": cell.get("a"),
+                        "u": cell.get("u"),
+                        "c": ch,
+                        "reason": reason,
+                        "unk": unk,
+                        "note": f"表格落书文自动检出：{ch or '<空>'}" + (f"（{unk}）" if unk else ""),
+                    })
+    return todo
+
+
 def land(wt: Path, vdir: Path, stem: str, pack: dict, pack_cord: dict, *, floor: int, note: str, prov: str | None, marks: list | None = None) -> dict:
     """在 book-text 工作树里落好、升版、跑完检查，不提交。返回报告（``records``＝版本记录行）；不过抛 ``TableError``。"""
     from ..formats.guji_char_cord import check, dumps, validate
@@ -70,6 +99,7 @@ def land(wt: Path, vdir: Path, stem: str, pack: dict, pack_cord: dict, *, floor:
     except TC.Bad as e:
         raise T.TableError(str(e)) from e
     rep["grid"] = {t["id"]: res[t["id"]]["size"] for t in char.get("tables") or []}
+    rep["pending_todo"] = collect_table_pending(char, rep["pages"])
     rep["tab_unsure"] = [f"p{p} 第{t}块 {list(at)}" for p, t, at in odd if p in rep["pages"]]
     moved = []
     for ln in ("punct", "entity", "norm"):
@@ -119,6 +149,8 @@ def message(title: str, rep: dict) -> str:
         body.append(f"正文列补标点 {len(rep['marks'])} 处")
     if rep["tab_unsure"]:
         body.append(f"整栏只有一格空开、没插制表符：{'、'.join(rep['tab_unsure'])}")
+    if rep.get("pending_todo"):
+        body.append(f"表内待审候选 {len(rep['pending_todo'])} 格（缺字或 unk）")
     return "\n".join([title, "", *body, "", *rep["records"]]) + "\n"
 
 
@@ -133,6 +165,7 @@ def main(argv=None) -> int:
     ap.add_argument("--provenance", help="出处：GUJI-n／op_／evt_；--push 必须有")
     ap.add_argument("--floor", type=int, help="演练时读不到中心库身份账才用：自己给发号下限（不能与 --push 同用）")
     ap.add_argument("--push", action="store_true", help="检查全过后提交并推 dev；缺省只演练、改动留在 worktree 里看")
+    ap.add_argument("--emit-pending", type=Path, help="把表内检出的待审候选（缺字/unk）写到 JSONL 文件，供后续开待审单")
     a = ap.parse_args(argv)
     from ..swap import booktext as B
     prov = B.resolve_provenance(a.provenance, a.note)
@@ -164,6 +197,10 @@ def main(argv=None) -> int:
             print(f"  没补：正文列 {x} 在包的 cord 里缺字框，书文这列仍缺")
         for x in rep["relink_review"]:
             print("  待看：", x)
+        if a.emit_pending and rep.get("pending_todo"):
+            a.emit_pending.parent.mkdir(parents=True, exist_ok=True)
+            a.emit_pending.write_text("\n".join(json.dumps(x, ensure_ascii=False) for x in rep["pending_todo"]) + "\n", encoding="utf-8")
+            print(f"  已写出表内待审候选 {len(rep['pending_todo'])} 格 → {a.emit_pending}")
         if not a.push:
             print(f"演练通过，没有提交；改动在 {wt}")
             return 0
