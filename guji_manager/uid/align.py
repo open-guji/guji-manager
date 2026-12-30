@@ -261,8 +261,18 @@ def plan(led: Ledger, page: int, bt_cells: dict[str, tuple[int | None, str | Non
         # 字相同、格序配上、书文框中心落在这个新框里，只是框高／宽变了使 IoU<IOU_MIN：算配上（05 页 2 题列首格「異」、末格「一」，框高 124→150，IoU 0.5 以下）。
         # 只救实字、一对一、且新格没被别的书文格配走；位置差异大的（中心不在新框内）仍不配。
         _ua, _uk = {a for a, _ in npairs}, {k for _, k in npairs}
+        def _inside(a, k):
+            """小框几乎整个落在大框里（交集/小框面积≥0.8）：尾格墨少、重新收框后框变小（汉书 21 页 59 列 3 末双行「曰」「一」）。"""
+            b1, b2 = bb.get(a), cut_boxes.get(k)
+            if not b1 or not b2:
+                return False
+            x0, y0 = max(b1[0], b2[0]), max(b1[1], b2[1])
+            x1, y1 = min(b1[0] + b1[2], b2[0] + b2[2]), min(b1[1] + b1[3], b2[1] + b2[3])
+            i = max(0, x1 - x0) * max(0, y1 - y0)
+            m = min(b1[2] * b1[3], b2[2] * b2[3])
+            return m > 0 and i / m >= 0.8
         rescued = [(a, k) for a, k in pairs if a not in _ua and k not in _uk and _real(bt_chars.get(a))
-                   and bt_chars.get(a) == pack_chars.get(k) and cover.get(a) == k]
+                   and bt_chars.get(a) == pack_chars.get(k) and (cover.get(a) == k or _inside(a, k))]
         npairs = list(npairs) + rescued
         pairs = npairs
         shift_info = {"dx": sh[0], "dy": sh[1], "median_dev": med}

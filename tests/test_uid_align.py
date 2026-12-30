@@ -130,6 +130,17 @@ def test_pos_pairing_rescues_same_char_resized_box(tmp_path):
     assert r["probs"] == [] and ("5:2:1", "5:1:1") in r["pairs"]
 
 
+def test_pos_pairing_rescues_same_char_box_shrunk_inside(tmp_path):
+    """尾格重新收框后变小、整个落在旧框里：字相同、格序配上仍算配上（汉书 21 页 59 列 3 末双行）；小框不在旧框内的不救。"""
+    led = _pos_led(tmp_path)
+    bt = {"5:2:1": (10, "甲"), "5:2:2": (11, "乙"), "5:2:3": (12, "丙")}
+    pk = {"5:1:1": "甲", "5:1:2": "乙", "5:1:3": "丙"}
+    bb = {"5:2:1": [100, 0, 10, 10], "5:2:2": [100, 20, 10, 10], "5:2:3": [100, 40, 10, 30]}
+    cb = {"5:1:1": [100, 0, 10, 10], "5:1:2": [100, 20, 10, 10], "5:1:3": [105, 62, 4, 8]}        # 末格新框小，中心(107,66)在旧框(100..110,40..70)内，面积比 0.03
+    r = plan(led, 5, bt, pk, cut_boxes=cb, bt_boxes=bb)
+    assert r["probs"] == [] and ("5:2:3", "5:1:3") in r["pairs"]
+
+
 def test_two_chars_one_box_rejected(tmp_path):
     led = _pos_led(tmp_path)
     bt = {"5:2:1": (10, "甲"), "5:2:2": (11, "乙"), "5:2:3": (12, "丙")}
