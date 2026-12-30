@@ -418,8 +418,6 @@ def cmd_align_page(a) -> None:
     us = sorted({int(u) for u in (row["map"].values() if row else [])} | {u for u, _ in bt_pg.values() if u})
     decided, cards = _decided_and_cards(a.book, us)
     bt_boxes = {x["a"]: x["box"] for pg in ((r[1] or {}).get("pages") or []) if int(pg.get("page", -1)) == a.page for x in pg.get("cells") or [] if x.get("box")}
-    if getattr(a, "pair_map", None) and not getattr(a, "by_order", False):
-        sys.exit("✗ --pair-map 只和 --by-order 一起用")
     if getattr(a, "by_order", False):
         bt_boxes = {}
     seen = _read_blank_seen(a.retire_blank, a.book) if getattr(a, "retire_blank", None) else None
@@ -1469,7 +1467,7 @@ def add_parser(sub: argparse._SubParsersAction) -> None:
     q.add_argument("--by", default=None, help="经手人（写进账行）")
     q.add_argument("--retire-blank", default=None, metavar="TSV", help="书线看图清单（册、u、看图结论=无字、出处）：清单里的空格无裁定、无读者票、无开着的卡就退号，不要求被新框盖住（用户 12-28）")
     q.add_argument("--by-order", action="store_true", help="只按列内字序配、不看框位（旧书文框位不可信，如盖章列旧切分框乱）：实字必须一一同字、≥3 个，人裁／卡／空位退役等其余闸不松（WYG 12-30）")
-    q.add_argument("--pair-map", default=None, metavar="TSV", help="只配 --by-order：书线看图定的落点表（册、旧格、新格、出处），□ 格没字序可对时按页图指定新格；不参与字序对位，其余闸照旧")
+    q.add_argument("--pair-map", default=None, metavar="TSV", help="书线看图定的落点表（册、旧格、新格、出处）：--by-order 下 □ 格没字序可对时按页图指定新格；普通模式下框位配完后这几对按表覆盖（如旧框盖住夹注两字）；其余闸照旧")
     q.add_argument("--write", action="store_true", help="写账行（先备份）；书文一侧走 swap book-text --only-pages")
     q.add_argument("-w", "--workspace", default=None)
 

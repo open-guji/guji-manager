@@ -233,7 +233,13 @@ def plan(led: Ledger, page: int, bt_cells: dict[str, tuple[int | None, str | Non
         if fa not in bt_chars or fk not in pack_chars:
             probs.append(f"指定配对 {fa}→{fk}：{'书文' if fa not in bt_chars else '包里'}没有这一格，拒")
             _fp.pop(fa)
-    if len(set(_fp.values())) != len(_fp):
+    # 普通模式（看框位配）下的指定配对：框位配完后，这几对按书线看图结果覆盖（如旧框同时盖住夹注两字，框位把 a 配给了 b）
+    _fp_over = dict(forced_pairs or {}) if not by_order else {}
+    for fa, fk in list(_fp_over.items()):
+        if fa not in bt_chars or fk not in pack_chars:
+            probs.append(f"指定配对 {fa}→{fk}：{'书文' if fa not in bt_chars else '包里'}没有这一格，拒")
+            _fp_over.pop(fa)
+    if len(set(_fp.values())) != len(_fp) or len(set(_fp_over.values())) != len(_fp_over):
         probs.append("指定配对里有两个书文格指向同一个新格，拒")
     A = _cols({a: c for a, c in bt_chars.items() if a not in _skip_blank and a not in _fp})
     B = _cols({k: c for k, c in pack_chars.items() if k not in set(_fp.values())})
@@ -293,6 +299,9 @@ def plan(led: Ledger, page: int, bt_cells: dict[str, tuple[int | None, str | Non
         npairs = list(npairs) + rescued
         pairs = npairs
         shift_info = {"dx": sh[0], "dy": sh[1], "median_dev": med}
+    if _fp_over:
+        _da, _dk = set(_fp_over), set(_fp_over.values())
+        pairs = [(a, k) for a, k in pairs if a not in _da and k not in _dk] + sorted(_fp_over.items())
     p_of_a = {}
     for a, k in pairs:
         if a in p_of_a:

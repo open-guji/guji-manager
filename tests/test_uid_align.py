@@ -467,4 +467,16 @@ def test_by_order_forced_pairs_and_blank_seen(tmp_path):
     assert {(a, k) for a, k in r["pairs"]} >= {("5:3:1", "5:3:1"), ("5:3:3", "5:3:3"), ("5:3:4", "5:3:5")}
     assert plan(led, 5, bt, pk, by_order=True, forced_pairs={"5:3:1": "5:3:99"})["probs"]
     assert plan(led, 5, bt, pk, by_order=True, forced_pairs={"5:3:1": "5:3:1", "5:3:2": "5:3:1"})["probs"]
-    assert plan(led, 5, bt, pk, forced_pairs=fp)["probs"] is not None      # 不带 by_order 时忽略指定表
+    assert plan(led, 5, bt, pk, forced_pairs=fp)["probs"] is not None
+
+
+def test_plain_mode_forced_pairs_override(tmp_path):
+    """普通模式（无框位）下指定配对覆盖字序配对：旧格 3 的「八」指定配新格 2 的「八」，不被配到「分」上。"""
+    led = Ledger.load(B, tmp_path)
+    led.append([make_line(B, 5, "S", {f"{B}:5:3:{i}": 30 + i for i in range(1, 5)})])
+    bt = {"5:3:1": (31, "五"), "5:3:2": (32, "□"), "5:3:3": (33, "八"), "5:3:4": (34, "夜")}
+    pk = {"5:3:1": "五", "5:3:2": "八", "5:3:3": "分", "5:3:4": "夜"}
+    r = plan(led, 5, bt, pk, forced_pairs={"5:3:3": "5:3:2"})
+    assert ("5:3:3", "5:3:2") in {(a, k) for a, k in r["pairs"]}
+    assert not [1 for a, k in r["pairs"] if a != "5:3:3" and k == "5:3:2"]
+    assert plan(led, 5, bt, pk, forced_pairs={"5:3:3": "5:3:99"})["probs"]
