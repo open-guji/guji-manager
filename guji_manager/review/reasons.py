@@ -109,6 +109,15 @@ class Cell:
     evict_verified: bool = False                       # 切分线已核无误清单（`<册>/seg-verified.txt`，行可为 页:列:行 或整列 页:列）里的格：evict_review 码、机器判的 seg_defect、整页/整列对不上（S01/S02，12-15 框已看图核对、真因是整理本对不上）不再算（T27；12-14 扩到整列与机器 seg_defect）
     stage_gap: str = ""                                # 本格所在页／列的管线缺件（C01 detail）：ref_corpus（整理本配了读不到）／alt_cols（备选切分列键对不上）；空＝无
     frag: bool = False                                 # 格框明显小于本页同类格（半截字、墨点、框角），见 `FRAG_REL`；没读到 cell_shrink 就是 False
+    ref_hint: str | None = None                        # v2：align_ref.ref_hint（对位链外候选参校字，R06/R07）
+    ocr_top: str | None = None                         # v2：glyph_ocr 首位字（R06/R07/R08、L01/L07 细分）
+    ocr_prob: float | None = None                      # v2：glyph_ocr 首位概率
+    recheck_origin: str = ""                           # v2：待审单 recheck_origin（X09/X10 细分）
+
+    @property
+    def dt_reason(self) -> str:
+        dt = (self.evidence or {}).get("decision_trace")
+        return str(dt.get("reason") or "") if isinstance(dt, dict) else ""
 
     @property
     def codes(self) -> set[str]:
@@ -221,7 +230,7 @@ def build_context(cells: list[Cell], lib_n=None, are_variants=None, lib_split=No
     for c in cells:
         if c.has_ref and c.char != c.ref:
             ctx.col_diff.setdefault(_col(c.id), set()).add(_row(c.id))
-        if not c.has_ref and not c.ref_by_design and not c.gap_fill:
+        if not c.has_ref and not c.ref_by_design and not c.gap_fill and not (c.recheck and not c.char and not c.cands and not c.doubts):
             if c.ref is None or not ref_missing(c.ref):      # 〓 是整理本缺字（R01），不算「无对位」（S01 深挖 11-06，与列一支同口径）
                 ctx.page_noref[_page(c.id)] += 1
                 ctx.col_noref[_col(c.id)] += 1
@@ -412,7 +421,7 @@ _NEAR_PAIRS: frozenset[tuple[str, str]] | None = None
 LIB_GUARDS = ("conflict", "never_match", "open_set")
 
 
-_IRON_OVER = frozenset({R.REF_LACUNA, R.LIB_MISSING, R.GARBLE_GATE, R.REF_GAP, R.REF_SIMPLIFIED, R.VARIANT_PAIR})
+_IRON_OVER = frozenset({R.REF_LACUNA, R.LIB_MISSING, R.GARBLE_GATE, R.REF_GAP, R.NO_REF_HIGH_OCR, R.REF_SIMPLIFIED, R.VARIANT_PAIR})
 
 
 def _iron_near(c: Cell) -> bool:
@@ -535,13 +544,73 @@ def _near_form(c: Cell, x: Context) -> bool:
     构成手工形近表里的一对。原先只要疑问码有 near_form（家族字碰巧排进候选前三）就算，约九成其实是库认不出，
     现在落到后面的 lib_sparse_dissent／ref_ocr_diff／ref_final_diff 等。只改分类，不放行。"""
     exempt = guard_ref_exempt(c, _cell_neighbors(c.id, x.cells_by_id), x.ws)       # 整理本＝机器字＝库首位的登记形近对：库护栏豁免（CV4 12-25；邻格整理本空且机器字同字的不豁免，CV0 12-25）；铁形近对／近字组冲突等闸照算
-    if (c.evidence.get("guard") in LIB_GUARDS and not exempt) or _iron_near(c) or bool(c.codes & _NEAR_FORM_DOUBTS):      # 同 cv char_decide_reasons._near_form：iron_near_pair、near_agree_conflict、pair_clf_opposite、ctx_oppose（语料上下文模型强烈反对放行字、两字字形打平，Model 12-25）、pair_clf_oppose、no_exemplar
+    if (c.evidence.get("guard") in LIB_GUARDS and not exempt) or _iron_near(c) or bool(c.codes & _NEAR_FORM_DOUBTS) or c.dt_reason == "hold:near_form_risk":      # 同 cv char_decide_reasons._near_form：iron_near_pair、near_agree_conflict、pair_clf_opposite、ctx_oppose（语料上下文模型强烈反对放行字、两字字形打平，Model 12-25）、pair_clf_oppose、no_exemplar、hold:near_form_risk
         return True
     if not c.has_ref or exempt:
         return False
     pairs = _near_pairs()
     others = {c.char, *(cd[0] for cd in c.cands[:3] if cd)}
     return any(o and o != c.ref and tuple(sorted((c.ref, o))) in pairs for o in others)
+
+
+#: v2：OCR 高／中分门槛与空白补开标记
+OCR_HIGH_MIN = 0.95
+OCR_HINT_MIN = 0.80
+BLANK_OPEN_NOTE_MARK = "书文现为 □、这格没有开着的卡"
+
+
+def _ocr_tier(prob: float | None) -> str:
+    if prob is None:
+        return ""
+    if prob >= OCR_HIGH_MIN:
+        return "ocr_high"
+    return "ocr_mid" if prob >= OCR_HINT_MIN else "ocr_low"
+
+
+def _plane_kind(ch: str | None) -> str:
+    if not ch:
+        return ""
+    return "ext_b" if ord(ch[0]) >= 0x20000 else "bmp"
+
+
+def _ref_hint_ocr_agree(c: Cell) -> bool:
+    return (
+        not c.has_ref
+        and bool(c.ref_hint)
+        and not ref_missing(c.ref_hint)
+        and bool(c.ocr_top)
+        and c.ocr_prob is not None
+        and c.ocr_prob >= OCR_HINT_MIN
+        and c.ocr_top == c.ref_hint
+    )
+
+
+def _ref_hint_ocr_diff(c: Cell) -> bool:
+    return (
+        not c.has_ref
+        and bool(c.ref_hint)
+        and not ref_missing(c.ref_hint)
+        and not _ref_hint_ocr_agree(c)
+    )
+
+
+def _no_ref_high_ocr(c: Cell) -> bool:
+    return (
+        not c.has_ref
+        and not (c.ref_hint and not ref_missing(c.ref_hint))
+        and not c.ref_by_design
+        and bool(c.ocr_top)
+        and c.ocr_prob is not None
+        and c.ocr_prob >= OCR_HIGH_MIN
+    )
+
+
+def _is_recheck_blank_open(c: Cell) -> bool:
+    return (
+        c.recheck_origin == "first_blank"
+        or c.src == "script:blank-open"
+        or BLANK_OPEN_NOTE_MARK in c.note
+    )
 
 
 #: 每条原因的判法；按 yaml 的 priority 依次试。没有判法的原因（如 col_width_out_of_band 还没接）永远不中。
@@ -584,11 +653,12 @@ RULES: dict[R, Callable[[Cell, Context], bool]] = {
     R.SYMBOL_CELL: lambda c, x: is_symbol_cell(c),
     R.OCCLUDED_WITH_REF: lambda c, x: _occluded(c) and c.has_ref and not _occluded_hard_ref(c),
     R.OCCLUDED_NO_REF: lambda c, x: _occluded(c) and not _occluded_hard_ref(c),
-    R.SEG_PAGE_UNALIGNED: lambda c, x: c.page_kind is None and not c.ref_by_design and not c.gap_fill and not c.evict_verified and (
+    R.HOLD_SEAL_GUARD: lambda c, x: c.dt_reason == "hold:seal_channel_guard",
+    R.SEG_PAGE_UNALIGNED: lambda c, x: c.page_kind is None and not c.ref_by_design and not c.gap_fill and not c.evict_verified and not (c.recheck and not c.char and not c.cands and not c.doubts) and (
         (not c.has_ref and not ref_missing(c.ref) and x.page_noref[_page(c.id)] >= PAGE_MIN)
         or (c.has_ref and c.char != c.ref and not c.group and (c.col_agree is None or c.col_agree < COL_AGREE_MAX)
             and x.page_weak[_page(c.id)] >= PAGE_MIN)),
-    R.SEG_COL_UNALIGNED: lambda c, x: not c.ref and not c.ref_by_design and not c.gap_fill and not c.evict_verified and x.col_noref[_col(c.id)] >= COL_MIN,
+    R.SEG_COL_UNALIGNED: lambda c, x: not c.ref and not c.ref_by_design and not c.gap_fill and not c.evict_verified and not (c.recheck and not c.char and not c.cands and not c.doubts) and x.col_noref[_col(c.id)] >= COL_MIN,
     R.HARD_PAIR: _hard_pair,
     R.GROUP_ABSTAIN: lambda c, x: _group_kind(c, x) is R.GROUP_ABSTAIN,
     R.GROUP_CONFLICT: lambda c, x: _group_kind(c, x) is R.GROUP_CONFLICT,
@@ -603,23 +673,30 @@ RULES: dict[R, Callable[[Cell, Context], bool]] = {
     R.LIB_MISSING: lambda c, x: c.lib_miss,
     # 要有整理本字才算 L05（A24 L05 深挖 11-06，sheldon 同意）：无对位的糊格（框线碎片、并格、圈点）不是「库首位错」，落到后面的 R02
     R.GARBLE_GATE: lambda c, x: bool(c.codes & _GARBLE) and c.has_ref,
-    R.REF_GAP: lambda c, x: not c.ref and not c.ref_by_design,
-    R.REF_SIMPLIFIED: lambda c, x: "ref_simplified" in c.codes,           # R05 12-17：cv seed_admit.ref_simplified_veto 的疑问码；priority 54（R02 之后、V01 之前）
+    R.REF_HINT_OCR_AGREE: lambda c, x: _ref_hint_ocr_agree(c),
+    R.REF_HINT_OCR_DIFF: lambda c, x: _ref_hint_ocr_diff(c),
+    R.NO_REF_HIGH_OCR: lambda c, x: _no_ref_high_ocr(c),
+    R.HOLD_TALL_BOX: lambda c, x: c.dt_reason == "hold:tall_box",
+    R.REF_GAP: lambda c, x: not c.ref and not c.ref_by_design and not (c.recheck and not c.char and not c.cands and not c.doubts),
+    R.REF_SIMPLIFIED: lambda c, x: "ref_simplified" in c.codes,           # R05 12-17：cv seed_admit.ref_simplified_veto 的疑问码；priority 58
     R.REF_NONE_SOLO: lambda c, x: c.ref_by_design and not c.has_ref and lib_unrecognized_kind(c, x) != "human_unbound",
     R.VARIANT_PAIR: _variant_with_ref,
     R.NEAR_FORM_GUARD: _near_form,
     R.LIB_SPARSE_AGREE: lambda c, x: False,                 # L03 11-07 停用，并入 L02（不论机器字是否＝参校字；A23，sheldon 11-07）
     R.LIB_SPARSE_DISSENT: lambda c, x: _sparse(c, x),
     R.REF_OCR_DIFF: lambda c, x: c.ref_op == "replace" or "replace_align" in c.codes,
-    R.LIB_UNRECOGNIZED: lambda c, x: (c.has_ref and c.char == c.ref) or (c.ref_by_design and not c.has_ref),
-    R.REF_FINAL_DIFF: lambda c, x: c.has_ref and c.char != c.ref,
+    R.LIB_UNRECOGNIZED: lambda c, x: ((c.has_ref and c.char == c.ref) or (c.ref_by_design and not c.has_ref)) and c.dt_reason != "hold:context_vs_ref",
+    R.REF_FINAL_DIFF: lambda c, x: (c.has_ref and c.char != c.ref) or c.dt_reason == "hold:context_vs_ref",
+    R.HOLD_NO_SUPPORT: lambda c, x: c.dt_reason == "hold:no_support",
+    R.RECHECK_BLANK_OPEN: lambda c, x: _is_recheck_blank_open(c),
+    R.RECHECK_AUDIT: lambda c, x: c.recheck,
 }
 
 
 def is_symbol_cell(c: Cell) -> bool:
     if c.ref:
         return False
-    return (c.char or "") in SYMBOL_CELL_CHARS and bool(c.char) or SYMBOL_CIRCLE in [cd[0] for cd in c.cands[:3] if cd]
+    return (c.char or "") in SYMBOL_CELL_CHARS and bool(c.char) or SYMBOL_CIRCLE in [cd[0] for cd in c.cands[:3] if cd] or c.dt_reason == "hold:symbol_review"
 
 
 def _ordered() -> list[R]:
@@ -769,13 +846,34 @@ def ref_gap_kind_by_cause(kind: str, cause: str | None) -> str:
 
 
 def kind_of(reason: R, c: Cell, ctx: Context | None = None) -> str:
-    """细分型，写 `pending_reason_kind`（不动 detail，卡片与 pending-stats 在读 detail；Agent 12-11）。P01：no_top／shift／codepoint／near／other；R02：ref_unaligned／ref_absent；R01：box／dropped／pua。"""
+    """细分型，写 `pending_reason_kind`（不动 detail，卡片与 pending-stats 在读 detail；Agent 12-11）。
+    v2：补充 R06(ocr_high/ocr_mid)、R07(diff/ocr_low/no_ocr)、R08(ext_b/bmp)、L01(ocr_high/ocr_mid/ocr_low)、L07(ext_b/bmp)、P02(ctx_vs_ref)、X09/X10(recheck_origin 或来源前缀)。"""
     if reason is R.REF_OCR_DIFF:
         return ref_ocr_kind(c, ctx)
     if reason is R.REF_GAP:
         return ref_gap_kind(c)
     if reason is R.REF_LACUNA:
         return ref_lacuna_kind(c)
+    if reason is R.REF_HINT_OCR_AGREE:
+        return "ocr_high" if (c.ocr_prob or 0) >= OCR_HIGH_MIN else "ocr_mid"
+    if reason is R.REF_HINT_OCR_DIFF:
+        if not c.ocr_top:
+            return "no_ocr"
+        if c.ocr_top == c.ref_hint:
+            return "ocr_low"
+        return "diff"
+    if reason is R.NO_REF_HIGH_OCR:
+        return _plane_kind(c.ocr_top)
+    if reason is R.HOLD_TALL_BOX:
+        return _plane_kind(c.ocr_top or c.char)
+    if reason is R.LIB_MISSING:
+        return _ocr_tier(c.ocr_prob)
+    if reason is R.REF_FINAL_DIFF and c.dt_reason == "hold:context_vs_ref":
+        return "ctx_vs_ref"
+    if reason is R.RECHECK_BLANK_OPEN:
+        return c.recheck_origin or (c.src if c.src else "first_blank")
+    if reason is R.RECHECK_AUDIT:
+        return c.recheck_origin or (str(c.src).split(":", 1)[0] if c.src else "recheck")
     return ""
 
 
@@ -790,6 +888,14 @@ def detail_of(reason: R, c: Cell, ctx: Context | None = None) -> str:
     if reason is R.LIB_MISSING:
         k = lib_missing_kind(c, ctx)
         return f"{k}:{c.ref or ''}" if k else (c.ref or "")
+    if reason is R.REF_HINT_OCR_AGREE:
+        return f"{c.ref_hint or ''}:{c.ocr_prob:.2f}" if c.ocr_prob is not None else (c.ref_hint or "")
+    if reason is R.REF_HINT_OCR_DIFF:
+        return f"{c.ref_hint or ''}>{c.ocr_top or c.char or ''}"
+    if reason is R.NO_REF_HIGH_OCR:
+        return f"{c.ocr_top or ''}:{c.ocr_prob:.2f}" if c.ocr_prob is not None else (c.ocr_top or "")
+    if reason is R.HOLD_TALL_BOX:
+        return c.ocr_top or c.char or ""
     if reason is R.SYMBOL_CELL:
         return SYMBOL_CIRCLE if SYMBOL_CIRCLE in [cd[0] for cd in c.cands[:3] if cd] else (c.char or "")
     if reason in (R.SEG_PAGE_UNALIGNED,):
@@ -821,6 +927,8 @@ def detail_of(reason: R, c: Cell, ctx: Context | None = None) -> str:
     if reason is R.RULING_CONFLICT and "human_unbound" in c.codes:
         h = (c.evidence or {}).get("human_unbound") or {}
         return f"human_unbound:{h.get('char') or ''}>{c.char or ''}"
+    if reason in (R.RECHECK_BLANK_OPEN, R.RECHECK_AUDIT):
+        return str(c.src or "")
     return ""
 
 
@@ -1036,6 +1144,14 @@ def book_cells(products_dir, book: str, bigrams: Counter | None = None, verified
         alt_gap = _alt_gap_cols(seed, raw_align, align)
         unreadable = _ref_unreadable(root, f.name)
         gm = _load_layer(root / "glyph_match" / f.name, "glyph_match") or {}
+        go = _load_layer(root / "glyph_ocr" / f.name, "glyph_ocr") or {}
+        ocr_map: dict[str, tuple[str, float]] = {}
+        for col in go.get("columns") or []:
+            for ch in col.get("chars") or []:
+                cs = ch.get("cands") or []
+                if cs and cs[0] and len(cs[0]) >= 2:
+                    ocr_map[ch["id"]] = (str(cs[0][0]), float(cs[0][1]))
+        hints = align.get("ref_hint") or {}
         ref = {c["id"]: (c.get("align_char"), c.get("align_op")) for c in align.get("chars", [])}
         for c in align.get("coord") or []:
             if c.get("ref_char") and c["id"] not in ref:
@@ -1069,6 +1185,7 @@ def book_cells(products_dir, book: str, bigrams: Counter | None = None, verified
                     continue
                 cid = ch["id"]
                 r, op = ref.get(cid, (None, None))
+                o_top, o_prob = ocr_map.get(cid, (None, None))
                 out[cid.split(":", 1)[1]] = Cell(id=cid, char=ch.get("char"), ref=r, ref_op=op, cands=cands.get(cid, []),
                                                  doubts=list(ch.get("doubts") or []) + ([PIN_REMAPPED_DOUBT] if remap else []), evidence=dict(ch.get("evidence") or {}),
                                                  pua_code=(ch.get("evidence") or {}).get("pua_code") or ch.get("pua_code"),
@@ -1076,7 +1193,8 @@ def book_cells(products_dir, book: str, bigrams: Counter | None = None, verified
                                                  ref_by_design=by_design or int(col.get("col", -1)) in none_cols or is_table_col(int(col.get("col", -1))), table_cell=is_table_col(int(col.get("col", -1))), gap_fill=cid in gap_ok and not r, frag=cid in frags, bleed=cid in bleeds, wide=cid in wides,
                                                  seg_verified=cid.split(":", 1)[1] in seg_verified or cid.split(":", 1)[1].rsplit(":", 1)[0] in seg_verified,
                                                  evict_verified=cid.split(":", 1)[1] in verified or cid.split(":", 1)[1].rsplit(":", 1)[0] in verified,
-                                                 stage_gap="ref_corpus" if unreadable and not r else ("alt_cols" if int(col.get("col", -1)) in alt_gap else ""))
+                                                 stage_gap="ref_corpus" if unreadable and not r else ("alt_cols" if int(col.get("col", -1)) in alt_gap else ""),
+                                                 ref_hint=hints.get(cid) or None, ocr_top=o_top, ocr_prob=o_prob)
                 if cid in at:          # 整理本前后文：缺字格回查私用码；其余格给 ref_suspect 比上下文
                     i = at[cid]
                     out[cid.split(":", 1)[1]].ref_left = "".join(c for _, c in seq[max(0, i - 20):i])
@@ -1418,6 +1536,8 @@ def reasons_for_pending(doc: dict, products_dir, book: str, *, glyph_db=None, ar
             c.src = str(x["src"])
         if x.get("pua_code"):
             c.pua_code = str(x["pua_code"])
+        if x.get("recheck_origin"):
+            c.recheck_origin = str(x["recheck_origin"])
         cells.append(c)
     if glyph_pending is None:
         glyph_pending = load_glyph_pending()
