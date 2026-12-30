@@ -128,11 +128,16 @@ def overridden(rows: list[dict], ws: str, vol: str, u: int, char: str, ruled_at:
     return ""
 
 
+NOT_SUPERSEDING = frozenset({"skip", "seg_defect"})
+
+
 def check_vol(rows: list[dict], vol: str, base: dict | None, head: dict | None, codepoints: dict) -> tuple[list[dict], list[dict]]:
     """一册：(违例, 删掉的裁定格)。``rows``＝这册相关格的人裁行。"""
     changed, deleted, _ = changed_cells(base, head)
-    # 「跳过」不是裁定：后来点了跳过，不能把更早定的字从守卫里盖掉（CV0 12-29 指出守卫可能漏看人裁）
-    picks = {(vol, u): r for (_, u), r in U.latest([r for r in rows if r.get("kind") != "skip"]).items()}
+    # 参与「最新裁定是哪个字」的行：「跳过」不是裁定、「切错」不否定已定的字，都不能把更早定的字盖掉；
+    # kind=char（12-29 史記点选直接插库写的行）带字的按定字算（CV0 12-29 来信 #263）。非字／图／破损等后来的裁定照旧盖过定字。
+    live = [dict(r, kind="confirm") if r.get("kind") == "char" and r.get("value") else r for r in rows if r.get("kind") not in NOT_SUPERSEDING]
+    picks = {(vol, u): r for (_, u), r in U.latest(live).items()}
     if not picks or head is None:
         gone = [{"vol": vol, "u": u, "want": r.get("value"), "ts": str(r["ts"])} for (_, u), r in picks.items() if u in deleted]
         return [], gone

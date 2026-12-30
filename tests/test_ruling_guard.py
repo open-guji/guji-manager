@@ -62,3 +62,18 @@ def test_later_skip_does_not_shadow_ruling():
     rows = [_row(1, "為"), _row(1, "", ts="2026-12-02T00:00:00Z", kind="skip")]
     bad, _ = G.check_vol(rows, "001", _doc({1: "為"}), _doc({1: "甲"}), {})
     assert [x["u"] for x in bad] == [1]
+
+
+def test_char_rows_are_protected():
+    rows = [_row(1, "為", kind="char")]
+    assert [x["u"] for x in G.check_vol(rows, "001", _doc({1: "為"}), _doc({1: "甲"}), {})[0]] == [1]
+    rows = [_row(1, "舊"), _row(1, "新", ts="2026-12-02T00:00:00Z", kind="char")]          # 后点的字为准
+    assert G.check_vol(rows, "001", _doc({1: "舊"}), _doc({1: "新"}), {}) == ([], [])
+
+
+def test_later_seg_defect_does_not_shadow_but_not_a_char_does():
+    base, head = _doc({1: "為"}), _doc({1: "甲"})
+    rows = [_row(1, "為"), _row(1, "", ts="2026-12-02T00:00:00Z", kind="seg_defect")]
+    assert [x["u"] for x in G.check_vol(rows, "001", base, head, {})[0]] == [1]
+    rows = [_row(1, "為"), _row(1, "", ts="2026-12-02T00:00:00Z", kind="not_a_char")]
+    assert G.check_vol(rows, "001", base, head, {})[0] == []
