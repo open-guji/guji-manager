@@ -258,6 +258,12 @@ def plan(led: Ledger, page: int, bt_cells: dict[str, tuple[int | None, str | Non
         if not npairs or med > shift_tol:
             probs.append(f"整页平移后配对格中心偏差中位数 {med:.1f}px > {shift_tol}px（平移 {sh[0]:.0f},{sh[1]:.0f}）：框对不上，整页拒")
         probs += cprobs
+        # 字相同、格序配上、书文框中心落在这个新框里，只是框高／宽变了使 IoU<IOU_MIN：算配上（05 页 2 题列首格「異」、末格「一」，框高 124→150，IoU 0.5 以下）。
+        # 只救实字、一对一、且新格没被别的书文格配走；位置差异大的（中心不在新框内）仍不配。
+        _ua, _uk = {a for a, _ in npairs}, {k for _, k in npairs}
+        rescued = [(a, k) for a, k in pairs if a not in _ua and k not in _uk and _real(bt_chars.get(a))
+                   and bt_chars.get(a) == pack_chars.get(k) and cover.get(a) == k]
+        npairs = list(npairs) + rescued
         pairs = npairs
         shift_info = {"dx": sh[0], "dy": sh[1], "median_dev": med}
     p_of_a = {}

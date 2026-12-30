@@ -119,6 +119,17 @@ def test_pos_pairing_mismatch_listed(tmp_path):
     assert plan(led, 5, bt, pk, cut_boxes=cb2, bt_boxes={"5:2:1": [100, 0, 10, 10], "5:2:2": [100, 20, 10, 10], "5:2:3": [100, 40, 10, 10]}, shift_tol=0.1)["probs"]
 
 
+def test_pos_pairing_rescues_same_char_resized_box(tmp_path):
+    """首末格框高变了（IoU<0.5）：字相同、格序配上、书文框中心落在新框里仍算配上（05 页 2 题列「異」「一」）；中心不在新框内仍不配。"""
+    led = _pos_led(tmp_path)
+    bt = {"5:2:1": (10, "甲"), "5:2:2": (11, "乙"), "5:2:3": (12, "丙")}
+    pk = {"5:1:1": "甲", "5:1:2": "乙", "5:1:3": "丙"}
+    bb = {"5:2:1": [100, 0, 10, 10], "5:2:2": [100, 20, 10, 10], "5:2:3": [100, 40, 10, 10]}
+    cb = {"5:1:1": [100, -2, 10, 20], "5:1:2": [100, 20, 10, 10], "5:1:3": [100, 40, 10, 10]}    # 首格新框高 20，旧框 IoU=0.5 以下
+    r = plan(led, 5, bt, pk, cut_boxes=cb, bt_boxes=bb)
+    assert r["probs"] == [] and ("5:2:1", "5:1:1") in r["pairs"]
+
+
 def test_two_chars_one_box_rejected(tmp_path):
     led = _pos_led(tmp_path)
     bt = {"5:2:1": (10, "甲"), "5:2:2": (11, "乙"), "5:2:3": (12, "丙")}
