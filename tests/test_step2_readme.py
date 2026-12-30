@@ -16,7 +16,7 @@ README = Path(__file__).resolve().parents[1] / "doc" / "2-自动化流程" / "RE
 def _rows() -> dict[str, str]:
     rows = {}
     for line in README.read_text(encoding="utf-8").splitlines():
-        m = re.match(r"\|\s*(2[a-e])\b[^|]*\|[^|]*\|[^|]*\|([^|]*)\|", line)
+        m = re.match(r"\|\s*(2[a-d])\b[^|]*\|[^|]*\|[^|]*\|([^|]*)\|", line)
         if m:
             rows[m.group(1)] = m.group(2)
     return rows
@@ -45,7 +45,7 @@ def _commands(cell: str) -> list[tuple[str, str]]:
 
 
 def test_readme_has_all_substeps():
-    assert sorted(_rows()) == ["2a", "2b", "2c", "2d", "2e"]
+    assert sorted(_rows()) == ["2a", "2b", "2c", "2d"]
 
 
 def test_readme_commands_belong_to_their_step():

@@ -3,8 +3,8 @@
 五步（第五步「排版输出」由 cv 原 Step9 移来：2026-11-22 定，11-23 代码整个搬进本包 `output/`）：
 
     start     第一步 新书启动    1a 元数据、1b 开仓、1c 原图与书影、1d 整理本与页钉位、1e 版式与参数、1f 先行册试跑与冷启动
-    pipeline  第二步 自动化流程  2a 跑一轮、2b 切分、2c 少见字入库、2d 形近字、2e 出 v0.1
-    text      第三步 文意与知识  3a 文意判字、3b 标点、3c 专名
+    pipeline  第二步 自动化流程  2a 跑一轮、2b 切分、2c 少见字入库、2d 形近字与判停
+    text      第三步 文意与知识  3a 文意判字、3b 标点、3c 专名、3d 出 v0.1 与上网
     feedback  第四步 反馈迭代    4a 待审压缩、4b 待审归零、4c 字形库自检、4d 参校本对照、4e 反馈、4f 质量控制
     output    第五步 排版输出    5a 导出、5b 对勘报告
 
@@ -31,7 +31,7 @@ STEPS: dict[str, tuple[str, str, tuple[str, ...]]] = {
     "start": ("第一步 新书启动", "1a 元数据、1b 开仓、1c 原图与书影、1d 整理本与页钉位、1e 版式与参数、1f 先行册试跑与冷启动", (
         "new", "new-book", "book-check", "book-effective", "page-edges", "pagekinds-detect", "pins-sample", "pins-ingest", "source", "corpus", "code", "pagekinds", "suggest", "glyphlib", "config-group",
     )),
-    "pipeline": ("第二步 自动化流程", "2a 跑一轮、2b 切分、2c 少见字入库、2d 形近字、2e 出 v0.1", (
+    "pipeline": ("第二步 自动化流程", "2a 跑一轮、2b 切分、2c 少见字入库、2d 形近字与判停", (
         "pipeline", "step", "status", "book", "binarize", "preclean", "split", "locate-gutter", "survey",
         "calibrate", "calibrate-font", "witness-align", "witness-align-stream", "seed-witness",
         "job", "rerun", "cache", "products", "product", "snapshot",
@@ -39,11 +39,11 @@ STEPS: dict[str, tuple[str, str, tuple[str, ...]]] = {
         "glyph-db", "recheck", "triage", "rare", "variants", "pua-table",
         "groups", "promote", "pair-attr", "model", "font", "recompute", "family", "cut-health", "juanti-check",
     )),
-    "text": ("第三步 文意与知识", "3a 文意判字、3b 标点、3c 专名", (
-        "final-review", "rulings-hits", "ctx-ruling", "wenyi-batch", "wenyi-from-events", "near-wenyi", "jiaoji", "crops", "cluster", "punct", "entity",
+    "text": ("第三步 文意与知识", "3a 文意判字、3b 标点、3c 专名、3d 出 v0.1 与上网", (
+        "stage-export", "final-review", "rulings-hits", "ctx-ruling", "wenyi-batch", "wenyi-from-events", "near-wenyi", "jiaoji", "crops", "cluster", "punct", "entity", "launch",
     )),
     "feedback": ("第四步 反馈迭代", "4a 待审压缩、4b 待审归零、4c 字形库自检、4d 参校本对照、4e 反馈、4f 质量控制", (
-        "pending", "pending-settle", "pending-parity", "pinstate", "online-lists", "swap", "exclusion-lift", "land", "collect", "cellvotes", "pick2", "refvotes", "land-web", "fmt-land", "decision", "basis-supplement", "pair-clf-watch", "closeout", "launch", "publish-batch", "live-check", "recut-precheck", "rekey-cells",
+        "pending", "pending-settle", "pending-parity", "pinstate", "online-lists", "swap", "exclusion-lift", "land", "collect", "cellvotes", "pick2", "refvotes", "land-web", "fmt-land", "decision", "basis-supplement", "pair-clf-watch", "closeout", "publish-batch", "live-check", "recut-precheck", "rekey-cells",
         "exit-check", "char-diff", "audit", "freeze", "opinions", "progress-sync", "human-conflicts", "pending-stats", "page-zero-check", "cell",
     )),
     "output": ("第五步 排版输出", "5a 导出（md、lines.md／pages.json、维基文库、重排段落）、5b 对勘报告", (

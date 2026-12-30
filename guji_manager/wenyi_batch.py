@@ -417,19 +417,73 @@ class _NbrMask:
         return out
 
 
+class _PreLaunchNbrMask:
+    """未上站新册（3a 在 3d v0.1 之前，D1 尚无 pending_live 开卡表，也未发生过换包填字）的邻格遮罩。
+
+    - staging `char.json` 里所有机器未放行格本身已是 `□`，`mask_for` 返回空集（不查 D1 `pending_live` 或 `fill_first_choice`）；
+    - 无参校页的 `untrusted` 把占位字（□／〓／▣／空）、产物包里 `admit=False` 的格、以及（有 `--ws` 时）仅 AI 级确认没人核的格记为不可信。"""
+
+    def __init__(self, ws: str | None = None, products: str | Path | None = None):
+        self.ws = ws
+        self.products = Path(products) if products else None
+        self.fill = {}
+        self.stat = {"邻格总数": 0, "卡开着": 0, "换成□": 0}
+        self._pack_pending: dict[str, set[str]] = {}
+        self._has_d1 = bool(os.environ.get("GUJI_DATA_TOKEN") or os.environ.get("GUJI_DATA_TOKEN_READ"))
+        self._ai_helper = _NbrMask(ws) if (ws and self._has_d1) else None
+
+    def _pending_cells(self, vol: str) -> set[str]:
+        if vol in self._pack_pending:
+            return self._pack_pending[vol]
+        out: set[str] = set()
+        if self.products is not None:
+            try:
+                from .feedback.pending_cells import machine_pending
+                rows, _, _ = machine_pending(self.products, vol)
+                out = {str(r["cell"]) for r in rows}
+            except Exception:  # noqa: BLE001
+                out = set()
+        self._pack_pending[vol] = out
+        return out
+
+    def mask_for(self, vol: str, seq: list, u, width: int) -> set:
+        i = next((k for k, x in enumerate(seq) if x.get("u") == u), None)
+        if i is None:
+            return set()
+        nb = [x for x in seq[max(0, i - width):i + width + 1] if x.get("u") is not None and x.get("u") != u]
+        self.stat["邻格总数"] += len(nb)
+        return set()
+
+    def untrusted(self, vol: str, seq: list, i: int, w: int) -> set:
+        nb = {j: seq[i + j] for j in range(-w, w + 1) if j and 0 <= i + j < len(seq)}
+        pend = self._pending_cells(vol)
+        au, ak = self._ai_helper._ai_only(vol) if self._ai_helper is not None else (set(), set())
+        out = set()
+        for j, x in nb.items():
+            a = str(x.get("a") or "")
+            c = str(x.get("c") or "")
+            if (not c or c in ("□", "〓", "▣") or a in pend or x.get("u") in au
+                    or (a and (a in ak or any(k.endswith(":" + a) for k in ak if a.count(":") == 2)))):
+                out.add(j)
+        return out
+
+
 def prep(a) -> int:
     d = Path(a.dir); d.mkdir(parents=True, exist_ok=True)
-    bt = Path(a.book_text)
+    bt = Path(getattr(a, "staging", None) or a.book_text)
+    is_pre_launch = bool(getattr(a, "pre_launch", False) or getattr(a, "staging", None) or (bt / "_staging_meta.json").exists())
     cells = json.loads(Path(a.cells).read_text(encoding="utf-8"))
     cache, res, skipped = {}, [], []
     _ucache: dict = {}
     from . import cand_gate
     prods = getattr(a, "products", None)
     nbr_mask = None
-    if getattr(a, "ws", None):
+    if is_pre_launch:
+        nbr_mask = _PreLaunchNbrMask(getattr(a, "ws", None), products=prods)
+    elif getattr(a, "ws", None):
         nbr_mask = _NbrMask(a.ws, getattr(a, "fill_list", None), getattr(a, "fill_book", None))
     elif not getattr(a, "no_nbr_mask", False):
-        raise SystemExit("✗ prep 要 --ws（读开卡表，把「换包填进 □、卡还开着」的邻格按 □ 给盲判；CV0 12-25）；确实不需要才加 --no-nbr-mask（会照旧把现字当上下文）")
+        raise SystemExit("✗ prep 要 --ws（读开卡表，把「换包填进 □、卡还开着」的邻格按 □ 给盲判；CV0 12-25）；未上站新册请用 --staging／--pre-launch；确实不需要才加 --no-nbr-mask（会照旧把现字当上下文）")
     streams = None
     if prods:
         from .final_review import pack as _pack
@@ -528,10 +582,18 @@ def prep(a) -> int:
     if streams is not None and streams.missing:
         print(f"⚠ 产物读不到，这些册没做对位比对（不拦不放，记进批记录）：{streams.missing}", file=sys.stderr)
     import hashlib
+    _st_tid = None
+    if (bt / "_staging_meta.json").is_file():
+        try:
+            _st_tid = json.loads((bt / "_staging_meta.json").read_text(encoding="utf-8")).get("text_id")
+        except (OSError, ValueError):
+            _st_tid = None
+    _prep_ws = getattr(a, "ws", None) or _st_tid
+    _prep_bid = getattr(a, "book_id", None) or _st_tid
     for c in res:
-        if getattr(a, "book_id", None) and not c.get("book_id"):
-            c["book_id"] = a.book_id
-    meta = {"ws": getattr(a, "ws", None), "book_id": getattr(a, "book_id", None), "prompt_sha16": hashlib.sha256(_prompt(a.width).encode("utf-8")).hexdigest()[:16], "width": a.width, "align_checked": streams is not None,
+        if _prep_bid and not c.get("book_id"):
+            c["book_id"] = _prep_bid
+    meta = {"ws": _prep_ws, "book_id": _prep_bid, "pre_launch": is_pre_launch, "prompt_sha16": hashlib.sha256(_prompt(a.width).encode("utf-8")).hexdigest()[:16], "width": a.width, "align_checked": streams is not None,
             "align_missing": getattr(streams, "missing", {}), "ref_read_errors": getattr(streams, "read_errors", {}), "window_gate_effective": streams is not None and cand_gate.neighbor_gate_on(), "ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
     (d / "meta.json").write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
     _u_cell_report(skipped, d / "u_cell_pages.tsv")
@@ -545,7 +607,8 @@ def prep(a) -> int:
     (d / "blindA.txt").write_text(blk(idx), encoding="utf-8")
     r = idx[:]; random.Random(7).shuffle(r); (d / "blindB.txt").write_text(blk(r), encoding="utf-8")
     if nbr_mask:
-        print(f"邻格按 □：窗口邻格 {nbr_mask.stat['邻格总数']}，卡开着 {nbr_mask.stat['卡开着']}，换成 □ {nbr_mask.stat['换成□']}（{'填字清单' if nbr_mask.fill is not None else '替代条件：卡开着且现字＝机器首选'}）；送判 {len(res)} 格", file=sys.stderr)
+        mode_lbl = "未上站本地暂存" if is_pre_launch else ("填字清单" if nbr_mask.fill is not None else "替代条件：卡开着且现字＝机器首选")
+        print(f"邻格按 □：窗口邻格 {nbr_mask.stat['邻格总数']}，卡开着 {nbr_mask.stat['卡开着']}，换成 □ {nbr_mask.stat['换成□']}（{mode_lbl}）；送判 {len(res)} 格", file=sys.stderr)
         meta["nbr_mask"] = nbr_mask.stat; (d / "meta.json").write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
     print(f"{len(res)} 格 → {d}。下一步：两个独立子会话各只读 blindA.txt／blindB.txt，各写 outA.json／outB.json，再 `guji text wenyi-batch gate {d}`")
     return 0
@@ -779,18 +842,39 @@ def finish(a) -> int:
     from .feedback.web_votes import latest_human
     files = []
     # 写前过滤（任何时候有过人裁／读者票一律挡、夹注 §25）：ctx_ruling 的裁定和下面的 confirm 都只用过滤后的 rel，不会各写各的
-    _fws = getattr(a, "ws", None)
-    if not _fws:
+    _meta = {}
+    try:
+        _meta = json.loads((d / "meta.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        _meta = {}
+    _pre_launch = bool(_meta.get("pre_launch"))
+    _fws = getattr(a, "ws", None) or _meta.get("ws")
+    if not _fws and a.workspace:
         try:
-            _fws = json.loads((d / "meta.json").read_text(encoding="utf-8")).get("ws")
-        except (OSError, ValueError):
+            import yaml
+            _fws = str((yaml.safe_load((Path(a.workspace) / "workspace.yaml").read_text(encoding="utf-8")) or {}).get("id") or "") or None
+        except Exception:  # noqa: BLE001
             _fws = None
     if a.apply and not _fws:
         raise SystemExit("✗ finish --apply 要知道工作区 ws（--ws 或 meta.json 的 ws）：写前要查每格有没有人裁／读者票，不知道 ws 不写")
     if rel:
+        _offline_pre = _pre_launch and not os.environ.get("GUJI_DATA_TOKEN")
+        _local_hr: set = set()
+        if _offline_pre:
+            _llog = EventLog(feedback_root())
+            for _ev in _llog.iter_all():
+                _pl = getattr(_ev, "payload", None) or {}
+                if _pl.get("level") in ("human", "reader"):
+                    _local_hr.add(getattr(_ev.target, "key", None))
+                    if _pl.get("u") is not None:
+                        _local_hr.add((str(getattr(_ev.target, "book", "")), int(_pl["u"])))
         _keep = []
         for r in rel:
-            _w = (ever_ruled_block(_fws, r) if _fws else None) or jiazhu_block(r)
+            if _offline_pre:
+                _hit = (r.get("cell") in _local_hr) or (r.get("u") is not None and (str(r.get("vol", "")), int(r["u"])) in _local_hr)
+                _w = ("SKIP 本地事件日志已有这格人裁／读者票" if _hit else None) or jiazhu_block(r)
+            else:
+                _w = (ever_ruled_block(_fws, r) if _fws else None) or jiazhu_block(r)
             if _w:
                 print(_w, r["cell"]); continue
             _keep.append(r)
@@ -897,6 +981,8 @@ def add_parser(sub) -> None:
     p.add_argument("dir", help="工作目录（放 ctx.json、blindA/B.txt、outA/B.json、gate.json）")
     p.add_argument("--cells", help="prep：cells.json")
     p.add_argument("--book-text", dest="book_text", help="prep：book-text 书目录（含 <册>.char.json，如 Book/v/k/0/<书id>/default）")
+    p.add_argument("--staging", dest="staging", default=None, help="prep：本地 staging 书文目录（含 <册>.char.json，3a 在 3d 之前替代 --book-text，自动启用 --pre-launch）")
+    p.add_argument("--pre-launch", dest="pre_launch", action="store_true", help="prep：未上站新册模式（不查 D1 pending_live／fill_first_choice，按 staging 的 □ 与包内未放行判邻格）")
     p.add_argument("--cand", default="", help="缺省候选字（该批全是同一形近组时用），如 己已巳；也可在 cells.json 每格带 cand。无候选的格不判（12-19：AI 只在形近组里选，不开放填字）")
     p.add_argument("--wenyi-json", dest="wenyi_json", default=None, help="prep：cv 的 near_groups/wenyi.json 路径（缺省走 cv 读口）。cells.json 没给 cand 时按机器首选／参校字自动找所属字组")
     p.add_argument("--require-machine", action="store_true", help="gate：两路文意字还须等于机器首选才放（开放填字的参校缺字格用：QTW 12-14 看图抽 28 格，AI字≠机器首选的错约三成，机器读的是刻形、文意给的是通行字）")
@@ -917,8 +1003,8 @@ def add_parser(sub) -> None:
 
 def _cmd(a) -> None:
     if a.action == "prep":
-        if not (a.cells and a.book_text):
-            raise SystemExit("✗ prep 要 --cells --book-text（候选字走 --cand 或 cells.json 每格的 cand；没有候选的格不判；缺省按机器首选／参校字自动取登记字组）")
+        if not (a.cells and (a.book_text or a.staging)):
+            raise SystemExit("✗ prep 要 --cells --book-text（或 --staging）（候选字走 --cand 或 cells.json 每格的 cand；没有候选的格不判；缺省按机器首选／参校字自动取登记字组）")
         sys.exit(prep(a))
     if a.action == "gate":
         sys.exit(gate(a))

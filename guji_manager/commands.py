@@ -16,6 +16,7 @@ _waive.load()      # 一次性豁免：入口处从 argv 摘掉 --waive／--tick
 from . import cli_cut_health, cli_page_edges, cli_pagekinds_detect, cli_juanti, cli_page_zero, cli_pins_sample, cli_book_check, cli_book_effective, cli_env_check, cli_policy, cli_config_lint, cli_publish, cli_new, cli_close, cli_db, cli_eval, cli_exp, cli_feedback, cli_glyph, cli_glyph_db, cli_model, cli_ops
 from .render import jiaoji as _jiaoji
 from . import pin_state, cli_launch, cell_at, live_check, recut_precheck, cli_closeout, cli_code, cli_output, steps, cli_pending, cli_settle, cli_parity, cli_perf, cli_products, cli_runs, cli_seg, collect, ctx_ruling, wenyi_batch, near_wenyi, volkey, human_conflicts, land, round_check, ruling_hits, swap, wenyi_from_events
+from .launch import staging as _staging
 from . import basis_supplement, pair_clf_watch
 from . import cli_exclusion_lift, cli_cellvotes, cli_decision, cli_freeze, cli_opinions, cli_pick2, cli_refvotes, cli_source, fmt_land, land_web
 from .jobs import cli as _jobs_cli
@@ -66,7 +67,8 @@ COMMANDS: dict = {
     **cli_products.COMMANDS,   # products（拆分 P4）
     **cli_perf.COMMANDS,       # perf（拆分 P4）
     **cli_runs.COMMANDS,       # rerun、pagekinds、cache、product（拆分 P4）
-    **cli_launch.COMMANDS,     # launch（新书首发 prepare，GM4 11-28）
+    **cli_launch.COMMANDS,     # launch（2d 判停 --gate-only 与 3d 首发 prepare，GM4 11-28；12-30 迁 3d）
+    **_staging.COMMANDS,       # stage-export（3a–3c 本地暂存导出，不写 book-text、不开待审，12-30）
     **recut_precheck.COMMANDS,  # recut-precheck（重切前预检，GM4 12-06）
     **cell_at.COMMANDS,        # cell at／cell gap（统一取格，GM2 12-24）
     **live_check.COMMANDS,     # live-check（「已上站」自检，GM4 12-06）
