@@ -19,7 +19,7 @@
 - **网站票按角色落字**：reviewer／editor／admin 的票由 `land-web` 核过后自动落，匿名和 reader 的票留给 editor 确认；落进 book-text 后标 `consumed`。
 - **待审原因更细**：新增 C01 管线缺件、X05 读者报错、X06 撤库复核、R04 无参校本·单证据，P01／R01／R02 有细分 `pending_reason_kind`，每个原因写明下一步。见 [待审原因与新书体检](待审原因与新书体检)。
 - **任务库**：`job submit-round` 一条命令交整轮、`--manager-pin` 钉执行方版本、整册单跑完自动收轮检查并标 main。见 [任务库与重跑](任务库与重跑)。
-- **第三步**：`guji text wenyi-batch` 小批文意判字一条龙、`guji text punct／entity` 验收抽样、放行闸改读书层字对。见 [第三步](第三步-文意与知识)。
+- **第三步与出 v0.1（v0.8.222 起 2e 迁至 3d）**：2026-12-30 起取消 2e，2d 出口过判停闸（`--gate-only`）并用 `guji text stage-export` 导出本地暂存，先做完 3a 文意判字（含只重跑 `char_decide` 升后 3a ★main）、3b 标点、3c 专名，再在 **3d** 用 `guji text launch prepare` 一次落 `book-text` v0.1（`char+punct+entity`）并交 4a 发剩余待审上网。见 [第三步](第三步-文意与知识)、[3d 出 v0.1](3d-出v0.1)。
 - **册名只有一个**（与 cv v0.11.0 同期）：册名认法只在 cv 一份，交单前查册名并存，书 id 一律硬校验。
 - 写库固定分钟窗口缺省关闭，改由写库锁防撞。
 
