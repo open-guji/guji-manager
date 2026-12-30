@@ -171,6 +171,13 @@ def _backoff(i: int) -> float:
 _SRC_CTX: list[str] = []
 
 
+def client_id() -> str:
+    """请求头 ``x-guji-client`` 的值（``guji-manager/<版本>``）。Worker 用它区分新旧 manager：changes 分表上线后，
+    缺这个头或版本低于门槛的写入和 pull 会被明确拒绝（回 426）。"""
+    from .. import __version__
+    return f"guji-manager/{__version__}"
+
+
 def query_src() -> str:
     """这条查询的来源标签（12-14 用量排查）：Worker 把它写进 SQL 注释 `/* src=… */`，D1 用量按它分组。
     优先级：with query_source("vol_rows") 里的名字 → 环境变量 GUJI_SRC → 命令行（`guji db pull` → `guji.db.pull`）。
@@ -262,7 +269,7 @@ class HttpBackend:
         data = json.dumps(body, ensure_ascii=False).encode()
         url = f"{self.base}/v1/sql?branch={urllib.parse.quote(self.branch, safe='')}"
         hdr = {"authorization": f"Bearer {self.token}", "content-type": "application/json",
-               "user-agent": "guji-manager-d1", "x-guji-src": query_src()}
+               "user-agent": "guji-manager-d1", "x-guji-src": query_src(), "x-guji-client": client_id()}
         tries = RETRY_TRIES if retry else 1   # 写不在这里重试（401 换令牌除外：401 时什么都没写）；带守卫的写由 batch 核版本后重试
         i = 0
         while i < tries:
@@ -356,7 +363,7 @@ class HttpBackend:
         import urllib.request
         url = f"{self.base}/v1/file-bodies/{sha}?branch={self.branch}"
         hdr = {"authorization": f"Bearer {self.token}", "content-type": "text/plain; charset=utf-8",
-               "user-agent": "guji-manager-d1"}
+               "user-agent": "guji-manager-d1", "x-guji-client": client_id()}
         for i in range(5):
             req = urllib.request.Request(url, data=text.encode("utf-8"), method="PUT", headers=hdr)
             try:
@@ -377,7 +384,8 @@ class HttpBackend:
     def get_body(self, sha: str) -> str:
         import urllib.request
         req = urllib.request.Request(f"{self.base}/v1/file-bodies/{sha}?branch={self.branch}",
-                                     headers={"authorization": f"Bearer {self.token}", "user-agent": "guji-manager-d1"})
+                                     headers={"authorization": f"Bearer {self.token}", "user-agent": "guji-manager-d1",
+                                              "x-guji-client": client_id()})
         with urllib.request.urlopen(req, context=self.ctx, timeout=300) as r:
             return r.read().decode("utf-8")
 
