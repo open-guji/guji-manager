@@ -1098,7 +1098,8 @@ def _ms_iso(ms) -> str:
     return _dt.datetime.fromtimestamp(int(ms) / 1000, _dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def _stamp_voted(conn, ws: str, events: list[dict]) -> None:
+def _stamp_voted(conn, ws: str, events: list[dict], *, stats: dict | None = None,
+                 retries: int = 2, sleep_fn=None) -> None:
     """给事件补 ``voted_ts``＝用户点票的原始时间（GM4 12-22）。事件的 ``ts`` 是写入决定表的时刻：旧票（认不出等）事后补落，
     ts 会晚于复审重挂，冒充「重挂后的新票」把复审单关掉（史記 38 u26833）。原始点票在读者票行（level=reader，extra._vote.ts 毫秒）：
     取**同册（册号归一，038＝38）**同 u、同一投票人、不晚于事件写入时刻的最晚一张；找不到就不补（plan 对复审单保持开着并计数）。
@@ -1106,13 +1107,39 @@ def _stamp_voted(conn, ws: str, events: list[dict]) -> None:
     us = sorted({e["u"] for e in events if e.get("u") is not None and e.get("voter")})
     if not us and not any(e.get("voter") for e in events):
         return
+    import time as _time
+    _sleep = sleep_fn or _time.sleep
+
+    def _warn(label: str, err: Exception) -> None:
+        msg = f"_stamp_voted {label}（已重试 {retries} 次，ws={ws}）：{type(err).__name__}: {str(err)[:160]}"
+        if stats is not None:
+            stats.setdefault("stamp_voted_errors", []).append(msg)
+        if os.environ.get("GITHUB_ACTIONS") == "true":
+            print(f"::warning title=settle_sync {label}::{msg}", file=sys.stderr, flush=True)
+        else:
+            print(f"⚠ {msg}", file=sys.stderr, flush=True)
+
+    def _query_retry(label: str, sql: str, params: tuple):
+        last = None
+        for attempt in range(retries + 1):
+            try:
+                return conn.execute(sql, params).fetchall()
+            except Exception as e:  # noqa: BLE001
+                last = e
+                if attempt < retries:
+                    _sleep(0.5 * (attempt + 1))
+        _warn(label, last)
+        return None
+
     ball: dict[tuple, list[str]] = {}
     for i in range(0, len(us), 1500):
-        try:
-            rows = conn.execute("""SELECT e.u, json_extract(e.extra, '$._vote.voter'), json_extract(e.extra, '$._vote.ts'), json_extract(e.extra, '$._vote.vol'), json_extract(e.extra, '$._vote.t')
+        rows = _query_retry(
+            "读读者票失败",
+            """SELECT e.u, json_extract(e.extra, '$._vote.voter'), json_extract(e.extra, '$._vote.ts'), json_extract(e.extra, '$._vote.vol'), json_extract(e.extra, '$._vote.t')
   FROM text_decision e WHERE e.ws = ? AND e.level = 'reader' AND e.u IN (SELECT value FROM json_each(?))""",
-                                (ws, json.dumps(us[i:i + 1500]))).fetchall()
-        except Exception:  # noqa: BLE001  （读不到读者票就退回写入时刻）
+            (ws, json.dumps(us[i:i + 1500])),
+        )
+        if rows is None:
             return
         from ..feedback.web_inbox import vote_time
         for u, voter, ms, bvol, bt in rows:
@@ -1124,11 +1151,13 @@ def _stamp_voted(conn, ws: str, events: list[dict]) -> None:
     keys = sorted({str(e.get("key")) for e in events if e.get("voter") and e.get("key") and len(str(e["key"]).split(":")) >= 4})
     nu_ball: dict[tuple, list[str]] = {}
     for i in range(0, len(keys), 1500):
-        try:
-            rows = conn.execute("""SELECT e.cell_key, json_extract(e.extra, '$._vote.voter'), json_extract(e.extra, '$._vote.ts'), json_extract(e.extra, '$._vote.vol'), json_extract(e.extra, '$._vote.t'), e.value
+        rows = _query_retry(
+            "读无u读者票失败",
+            """SELECT e.cell_key, json_extract(e.extra, '$._vote.voter'), json_extract(e.extra, '$._vote.ts'), json_extract(e.extra, '$._vote.vol'), json_extract(e.extra, '$._vote.t'), e.value
   FROM text_decision e WHERE e.ws = ? AND e.level = 'reader' AND e.u IS NULL AND e.cell_key IN (SELECT value FROM json_each(?))""",
-                                (ws, json.dumps(keys[i:i + 1500]))).fetchall()
-        except Exception:  # noqa: BLE001
+            (ws, json.dumps(keys[i:i + 1500])),
+        )
+        if rows is None:
             rows = []
         from ..feedback.web_inbox import vote_time
         for ck, voter, ms, bvol, bt, bval in rows:

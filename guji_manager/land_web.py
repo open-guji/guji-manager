@@ -411,9 +411,25 @@ def human_by_book_u(db, ws: str, us=None, names=None, only_owner: bool = False) 
     return out
 
 
-def nothing_to_write(apply: bool, ready: list, cf_same: list) -> bool:
-    """干跑，或既没有要落的票、也没有「书文已是这个字、事件照写」的点名格：不写事件、直接返回结果。"""
-    return not apply or not (ready or any(v.get("_vol") for v in cf_same))
+def admin_stale_same_ballot(v: dict, det: dict) -> bool:
+    """admin 会员投的读者票（level=reader 且尚未 confirmed）、框与列已核过（char_only=True，只是旧账字陈旧）、
+    且书文现字已等于票字：可安全回填 confirmed=1 / consumed=1，不动书文，好让 settle-sync 自然关单。"""
+    td = v.get("_td")
+    if not isinstance(td, dict) or not td.get("id") or not td.get("ws"):
+        return False
+    if td.get("confirmed") or str(td.get("level") or "") != "reader":
+        return False
+    if not det.get("char_only"):
+        return False
+    if v.get("choice") in NOCHAR_CHOICES or v.get("choice") == "figure":
+        return False
+    from .voter import is_member
+    return bool(is_member(v.get("voter")) and str(v.get("role") or "").lower() == "admin")
+
+
+def nothing_to_write(apply: bool, ready: list, cf_same: list, extra: list | None = None) -> bool:
+    """干跑，或既没有要落的票、也没有「书文已是这个字、事件照写」的点名格或待回填 confirmed/consumed 的 admin 同字票：不写事件、直接返回结果。"""
+    return not apply or not (ready or any(v.get("_vol") for v in cf_same) or extra)
 
 
 human_by_u = human_by_book_u      # 旧名（#1896 以前的调用点）
@@ -1869,6 +1885,7 @@ def _run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vo
     gate_user: list[tuple] = []                  # 页闸跳过的用户本人票，报告单列
     gate_report: list[str] = []
     ready: list[dict] = []
+    stale_same_admin: list[dict] = []
     tvs: dict[str, str] = {}
     one_x_vols: set[str] = set()
     one_x_direct_vols: set[str] = set()      # GUJI_LAND_1X_DIRECT=1：这些册直推 dev
@@ -2056,6 +2073,8 @@ def _run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vo
                 if _dest == "samechar" and _det2.get("char_only"):     # 书文已是票字、框和列都对得上，只是账里记的字旧了：已同字，另列「账字待更新」，只计数、不判失败（GM2 12-25）
                     skipped["已同字已落（账字待更新，框对得上）"] += 1
                     ledger_char_stale.append((vol, v.get("u"), v.get("a"), v.get("item"), v.get("char"), _lvl, _det2.get("then_char"), cell.get("c"), _det2.get("now_cell")))
+                    if admin_stale_same_ballot(v, _det2):
+                        stale_same_admin.append(v)
                     continue
                 if _dest == "samechar":        # 字碰巧相同也可能落在了挪号的格上：给 CV4 看图时优先抽，不当作被压的票，也不写事件、不标已消费
                     skipped["已同字已落、但框／号比不了或对不上（另列已落框不符.tsv，不改书文）"] += 1       # 读回账里补上这一类（原先漏记，殿本 848、史記 29 都是它）
@@ -2316,7 +2335,8 @@ def _run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vo
         (out / "本人无字票未落.tsv").write_text("册\t格\t条目\t档\t现书文\t说明\t票上填的字\n" + "".join("\t".join(str(x) for x in r) + "\n" for r in nochar_open), encoding="utf-8")
     (out / "留给collect.tsv").write_text("册\t格\t条目\t档\t字\t理由\n" + "".join("\t".join(str(x) for x in r) + "\n" for r in slow_rows),
                                         encoding="utf-8")
-    if nothing_to_write(apply, ready, cf_same):   # 点名格书文已是这个字时 ready 为空、但事件照写（cf_same）：别在这里提前返回（QTW 12-25 查实：20 格 AI 放行事件一直没写出）
+    res["stale_same_admin_planned"] = len(stale_same_admin)
+    if nothing_to_write(apply, ready, cf_same, extra=stale_same_admin):   # 点名格书文已是这个字时 ready 为空、但事件照写（cf_same）；admin 同字票（stale_same_admin）要回填 confirmed/consumed：别在这里提前返回
         res["out"] = str(out)
         (out / "result.json").write_text(json.dumps(res, ensure_ascii=False, indent=1), encoding="utf-8")
         return res
@@ -2341,6 +2361,25 @@ def _run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vo
                                                 for v in ready if isinstance(v.get("_td"), dict) and v["_td"].get("id")}
     from .decisions_client import DecisionsClient
     dc = DecisionsClient()
+    if stale_same_admin:
+        # 框与列已核过（char_only=True）且书文已是票字的 admin 读者票：只回填原票行的 confirmed=1 / consumed=1，不动书文、不造重复事件
+        sc_conf = ballot_confirms(stale_same_admin)
+        sc_n_conf = sum(dc.confirm_many(w, items) for w, items in sorted(sc_conf.items()))
+        sc_cons: dict[tuple[str, str], list[str]] = {}
+        for v in stale_same_admin:
+            td = v["_td"]
+            ver = str(tvs.get(v["_vol"], "") or "")
+            if ver:
+                sc_cons.setdefault((str(td["ws"]), ver), []).append(str(td["id"]))
+        sc_n_cons = 0
+        for (w, ver), ids in sorted(sc_cons.items()):
+            try:
+                sc_n_cons += dc.mark_consumed(w, ids, ver)
+            except Exception as e:  # noqa: BLE001 —— 标记失败不影响已确认状态，下轮补
+                res.setdefault("consume_errors", []).append(str(e)[:200])
+        res["stale_same_admin_confirmed"] = sc_n_conf
+        res["stale_same_admin_consumed"] = sc_n_cons
+        tick("admin同字旧账票回填")
     conf = ballot_confirms(ready)                       # 网站票就是 text_decision 里的一行：确认它本身，不另写人裁行（Sheldon 12-13）
     if conf:
         res["confirmed"] = sum(dc.confirm_many(w, items) for w, items in sorted(conf.items()))
