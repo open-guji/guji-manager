@@ -266,12 +266,19 @@ jobs:
       # 收单后待审对账（Book 派单 3，GM2 12-06）：pending-settle 先演练、再 --apply --sync，明细须与演练一致、写后重算为 0，
       # 不符则本步失败并报出（不重试不补写）。窗口闸在命令里：殿本／全唐文写库窗口内拒绝，本轮跳过、下轮补。收单演练（dry_run／collect_dry）只演练。
       - name: 待审对账
-        # 12-23 08:05Z 总管/GM2 令：settle-sync 误把 admin 自确认的读者票当落定裁定关卡（MJ 脉经 1 册 6 张），修 plan() 前整步跳过；修好、GM2 发版后删这个 false
         if: always() && !inputs.collect_dry && !inputs.dry_run && steps.gate.outputs.skip != 'true'
         env:
           GUJI_DATA_TOKEN_PROD: ${{ secrets.GUJI_DATA_TOKEN_PROD }}
+          JOBSDB_TOKEN: ${{ secrets.GUJI_DATA_TOKEN_PROD }}   # 本仓没有 JOBSDB_TOKEN 密钥；任务库同一 Worker 认 PROD 令牌（同「刷看板待审数」）
           GUJI_BOOK_TEXT: ${{ github.workspace }}/book-text
+          GH_FULL: ${{ secrets.GH_FULL_ACCESS_TOKEN }}
         run: |
+          # 收单刚往 book-text dev 推完新提交，对账前先把本机克隆拉到最新 dev（否则当轮刚落字的卡会被误判「书文未改」而漏关）
+          auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_FULL" | base64 -w0)"
+          echo "::add-mask::$auth"
+          GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.https://github.com/.extraheader GIT_CONFIG_VALUE_0="$auth" \
+            git -C "$GUJI_BOOK_TEXT" fetch --depth=1 origin dev
+          git -C "$GUJI_BOOK_TEXT" reset --hard origin/dev
           cd guji-manager
           args=(--ws-root "$HOME/ws" --only "${{ matrix.book }}")
           [ "${{ inputs.dry_run }}" = "true" ] && args+=(--dry-run)
