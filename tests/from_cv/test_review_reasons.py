@@ -1045,5 +1045,9 @@ def test_pending_reasons_v2():
     # lib_missing OCR tier kind
     c_lm = Cell(id="v:1:1:21", char="甲", ref="乙", doubts=["lib_miss"], ocr_top="乙", ocr_prob=0.96)
     assert kind_of(R.LIB_MISSING, c_lm) == "ocr_high"
+    # 12+ R06/R08 cells on one page must NOT trigger SEG_PAGE_UNALIGNED
+    pg = [Cell(id=f"v:20:1:{i}", ref=None, ref_hint="𡘋", ocr_top="𡘋", ocr_prob=0.97) for i in range(6)] + \
+         [Cell(id=f"v:20:2:{i}", ref=None, ocr_top="𠓆", ocr_prob=0.98) for i in range(6)]
+    assert set(_cls(pg)) == {R.REF_HINT_OCR_AGREE, R.NO_REF_HIGH_OCR}
 
 

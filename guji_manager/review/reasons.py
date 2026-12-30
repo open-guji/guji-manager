@@ -230,7 +230,7 @@ def build_context(cells: list[Cell], lib_n=None, are_variants=None, lib_split=No
     for c in cells:
         if c.has_ref and c.char != c.ref:
             ctx.col_diff.setdefault(_col(c.id), set()).add(_row(c.id))
-        if not c.has_ref and not c.ref_by_design and not c.gap_fill and not (c.recheck and not c.char and not c.cands and not c.doubts):
+        if not c.has_ref and not c.ref_by_design and not c.gap_fill and not (c.recheck and not c.char and not c.cands and not c.doubts) and not _ref_hint_ocr_agree(c) and not _no_ref_high_ocr(c):
             if c.ref is None or not ref_missing(c.ref):      # 〓 是整理本缺字（R01），不算「无对位」（S01 深挖 11-06，与列一支同口径）
                 ctx.page_noref[_page(c.id)] += 1
                 ctx.col_noref[_col(c.id)] += 1
@@ -654,11 +654,11 @@ RULES: dict[R, Callable[[Cell, Context], bool]] = {
     R.OCCLUDED_WITH_REF: lambda c, x: _occluded(c) and c.has_ref and not _occluded_hard_ref(c),
     R.OCCLUDED_NO_REF: lambda c, x: _occluded(c) and not _occluded_hard_ref(c),
     R.HOLD_SEAL_GUARD: lambda c, x: c.dt_reason == "hold:seal_channel_guard",
-    R.SEG_PAGE_UNALIGNED: lambda c, x: c.page_kind is None and not c.ref_by_design and not c.gap_fill and not c.evict_verified and not (c.recheck and not c.char and not c.cands and not c.doubts) and (
+    R.SEG_PAGE_UNALIGNED: lambda c, x: c.page_kind is None and not c.ref_by_design and not c.gap_fill and not c.evict_verified and not (c.recheck and not c.char and not c.cands and not c.doubts) and not _ref_hint_ocr_agree(c) and not _no_ref_high_ocr(c) and (
         (not c.has_ref and not ref_missing(c.ref) and x.page_noref[_page(c.id)] >= PAGE_MIN)
         or (c.has_ref and c.char != c.ref and not c.group and (c.col_agree is None or c.col_agree < COL_AGREE_MAX)
             and x.page_weak[_page(c.id)] >= PAGE_MIN)),
-    R.SEG_COL_UNALIGNED: lambda c, x: not c.ref and not c.ref_by_design and not c.gap_fill and not c.evict_verified and not (c.recheck and not c.char and not c.cands and not c.doubts) and x.col_noref[_col(c.id)] >= COL_MIN,
+    R.SEG_COL_UNALIGNED: lambda c, x: not c.ref and not c.ref_by_design and not c.gap_fill and not c.evict_verified and not (c.recheck and not c.char and not c.cands and not c.doubts) and not _ref_hint_ocr_agree(c) and not _no_ref_high_ocr(c) and x.col_noref[_col(c.id)] >= COL_MIN,
     R.HARD_PAIR: _hard_pair,
     R.GROUP_ABSTAIN: lambda c, x: _group_kind(c, x) is R.GROUP_ABSTAIN,
     R.GROUP_CONFLICT: lambda c, x: _group_kind(c, x) is R.GROUP_CONFLICT,
