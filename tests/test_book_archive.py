@@ -39,7 +39,7 @@ def test_round_trip(tmp_path):
     assert man["pending_items"]["rows"] == 3 and man["glyph_instances"]["rows"] == 1
     assert "pending_live" not in man and "changes" not in man
     assert set(ba.verify_archive(store, "a/w1").values()) == {"ok"}
-    ba.delete_book(con, "w1", ["b"])
+    ba.delete_book(con, "w1", ["b"], keep_feedback=False)
     assert con.execute("select count(*) from web_inbox").fetchone()[0] == 1      # 别的书的回帖不动
     assert _n(con, "pending_items", "w1") == 0 and _n(con, "pending_live", "w1") == 0
     assert _n(con, "pending_items", "w2") == 3 and _n(con, "pending_live", "w2") == 3   # 别的书不动
@@ -57,3 +57,21 @@ def test_tampered_archive_refused(tmp_path):
     assert ba.verify_archive(store, "a/w1")["pending_items"] != "ok"
     with pytest.raises(Exception):
         ba.restore_book(con, store, "a/w1")
+
+
+def test_keep_feedback(tmp_path):
+    """有读者意见／讨论的条目和读者回帖留下，其余删；恢复后与归档一致。"""
+    con, store = _db(), ba.DirStore(str(tmp_path))
+    td = ("INSERT INTO text_decision (ws, id, book, unit, kind, value, item, level, submitted_by, ts) VALUES ('w1',?,'b','cell','confirm','己',?,?,'t','2026-12-01T00:00:00Z')")
+    con.execute(td, ("d1", "pi0", "reader"))     # 读者票 → 留条目 pi0
+    con.execute(td, ("d2", "pi1", "human"))      # 人裁 → 删
+    con.execute(td, ("d3", None, "reader"))      # 读者票无条目 → 留
+    con.execute("UPDATE web_inbox SET key = 'tv:b:x:item~pi_0123456789ab:m' WHERE key = 'k1'")
+    con.commit()
+    ba.export_book(con, "w1", store, "a", books=["b"])
+    n = ba.delete_book(con, "w1", ["b"])
+    left = lambda t: con.execute(f"select count(*) from {t} where ws='w1'").fetchone()[0]
+    assert left("pending_items") == 1 and left("text_decision") == 2 and left("workspaces") == 1 and left("glyph_instances") == 0
+    assert con.execute("select count(*) from web_inbox where book='b'").fetchone()[0] == 2
+    assert con.execute("select count(*) from pending_live where ws='w1'").fetchone()[0] == 1
+    assert set(ba.restore_book(con, store, "a").values()) == {"ok"}
