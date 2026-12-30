@@ -412,12 +412,19 @@ def cmd_align_page(a) -> None:
     pack = _pack_chars(Path(a.products), a.book, a.page)
     cut = source.from_products(_store(a), led.book, a.page)
     cut_boxes = {k.split(":", 1)[1]: v for k, v in (cut.boxes or {}).items()} if cut is not None and not getattr(cut, "stale", None) else None
+    if getattr(a, "by_order", False):
+        cut_boxes = None             # 按字序配：不看新框（旧框位不可信时用；plan 里加了实字对 ≥3 的硬闸）
     row = led.page(a.page)
     us = sorted({int(u) for u in (row["map"].values() if row else [])} | {u for u, _ in bt_pg.values() if u})
     decided, cards = _decided_and_cards(a.book, us)
     bt_boxes = {x["a"]: x["box"] for pg in ((r[1] or {}).get("pages") or []) if int(pg.get("page", -1)) == a.page for x in pg.get("cells") or [] if x.get("box")}
+    if getattr(a, "pair_map", None) and not getattr(a, "by_order", False):
+        sys.exit("✗ --pair-map 只和 --by-order 一起用")
+    if getattr(a, "by_order", False):
+        bt_boxes = {}
     seen = _read_blank_seen(a.retire_blank, a.book) if getattr(a, "retire_blank", None) else None
-    pl = _al.plan(led, a.page, bt_pg, pack, blank_seen=seen, cut_boxes=cut_boxes, decided_u=decided, carded_u={u for _, u, _, _ in cards}, card_cells=_card_cells(cards), bt_boxes=bt_boxes or None, by=a.by or "GM2",
+    pl = _al.plan(led, a.page, bt_pg, pack, blank_seen=seen, cut_boxes=cut_boxes, decided_u=decided, carded_u={u for _, u, _, _ in cards}, card_cells=_card_cells(cards), bt_boxes=bt_boxes or None, by=a.by or "GM2", by_order=bool(getattr(a, "by_order", False)),
+                  forced_pairs=(_read_pair_map(a.pair_map, a.book) if getattr(a, "pair_map", None) else None),
                   issue_floor=booktext.with_remote(a.book, booktext.from_char(*r)).floor())
     print(f"列偏移（包列－书文列）：{pl['shift']}" + ("（整体平移）" if len(pl['shift']) == 1 else "") + (f"；仅位置对应的列 {pl['positional_cols']}" if pl.get("positional_cols") else ""))
     print(f"配对 {len(pl['pairs'])} 格；新增格 {len(pl['adds'])}；□补字 {len(pl['fills'])}；复活 {len(pl.get('revived') or [])} 个；账里退役 {len(pl['gone'])} 个；□尾格退役公开号 {len(pl.get('tail_retired') or [])} 个；包字≠书文字待抽看 {len(pl.get('mism') or [])} 格；位置 {pl.get('pos')}；并号：实字改用最终号 {len(pl.get('into_final') or [])}、□退役 {len(pl.get('into_retired') or [])}")
@@ -523,6 +530,21 @@ def _read_blank_seen(path: str, book: str) -> dict[int, str]:
             if (r.get("看图结论") or "").strip() != "无字" or not (r.get("出处") or "").strip():
                 sys.exit(f"✗ 看图清单第 {n} 行：「看图结论」只认「无字」，「出处」必填（看图图片或结论文件）")
             out[int(r["u"])] = r["出处"].strip()
+    return out
+
+
+def _read_pair_map(path: str, book: str) -> dict[str, str]:
+    """书线看图定的落点表（TSV，表头：册、旧格、新格、出处）→ {旧格: 新格}（格＝页:列:格，不带册），只取本册，出处必填。只供 --by-order 用。"""
+    import csv
+    want = _book_spellings(book)
+    out: dict[str, str] = {}
+    with open(path, encoding="utf-8", newline="") as f:
+        for n, r in enumerate(csv.DictReader(f, delimiter="\t"), 2):
+            if str(r.get("册") or "").strip() not in want:
+                continue
+            if not (r.get("旧格") or "").strip() or not (r.get("新格") or "").strip() or not (r.get("出处") or "").strip():
+                sys.exit(f"✗ 落点表第 {n} 行：旧格、新格、出处都必填（出处＝看图依据）")
+            out[r["旧格"].strip()] = r["新格"].strip()
     return out
 
 
@@ -1446,6 +1468,8 @@ def add_parser(sub: argparse._SubParsersAction) -> None:
     q.add_argument("--out", default=None, help="把对照表、□补字清单、卡清单写到这个目录")
     q.add_argument("--by", default=None, help="经手人（写进账行）")
     q.add_argument("--retire-blank", default=None, metavar="TSV", help="书线看图清单（册、u、看图结论=无字、出处）：清单里的空格无裁定、无读者票、无开着的卡就退号，不要求被新框盖住（用户 12-28）")
+    q.add_argument("--by-order", action="store_true", help="只按列内字序配、不看框位（旧书文框位不可信，如盖章列旧切分框乱）：实字必须一一同字、≥3 个，人裁／卡／空位退役等其余闸不松（WYG 12-30）")
+    q.add_argument("--pair-map", default=None, metavar="TSV", help="只配 --by-order：书线看图定的落点表（册、旧格、新格、出处），□ 格没字序可对时按页图指定新格；不参与字序对位，其余闸照旧")
     q.add_argument("--write", action="store_true", help="写账行（先备份）；书文一侧走 swap book-text --only-pages")
     q.add_argument("-w", "--workspace", default=None)
 

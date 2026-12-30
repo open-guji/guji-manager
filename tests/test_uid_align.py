@@ -414,3 +414,57 @@ def test_votes_recorded_by_card_id_only_count_as_decided(tmp_path, monkeypatch):
     monkeypatch.setattr(CV, "workspace_root", lambda: tmp_path)
     dec, cards = cli._decided_and_cards("13", [21, 30, 31])
     assert dec == {21} and {c[0] for c in cards} == {"pi_voted", "pi_ai", "pi_clean"}
+
+
+def test_by_order_ignores_bad_old_boxes(tmp_path):
+    """盖章列旧框乱（WYG 12-30，后汉书 05:161）：带框位闸整页拒，按字序配（不给框）则一一同字就过；少于 3 个同字、实字丢／变、□ 无看图清单仍拒。"""
+    led = Ledger.load(B, tmp_path)
+    led.append([make_line(B, 5, "S", {f"{B}:5:1:{i}": 10 + i for i in range(1, 7)})])
+    bt = {f"5:1:{i}": (10 + i, c) for i, c in enumerate("欽定四庫全書", 1)}
+    pk = {f"5:1:{i}": c for i, c in enumerate("欽定四庫全書", 1)}
+    bad_old = {"5:1:1": [0, 464, 144, 99], "5:1:2": [0, 560, 124, 68], "5:1:3": [0, 626, 177, 86],
+               "5:1:4": [0, 711, 142, 86], "5:1:5": [0, 796, 125, 96], "5:1:6": [0, 884, 127, 464]}
+    cb = {f"5:1:{i}": [0, 82 + (i - 1) * 118, 200, 110] for i in range(1, 7)}
+    assert plan(led, 5, bt, pk, cut_boxes=cb, bt_boxes=bad_old)["probs"]      # 带框：旧框乱，拒
+    r = plan(led, 5, bt, pk, by_order=True)
+    assert r["probs"] == [], r["probs"]
+    assert len(r["pairs"]) == 6 and r["map_after"]["5:1:4"] == 14
+    assert r["lines"] and "按字序配" in r["lines"][0]["why"]
+    # 实字变：整页拒
+    assert plan(led, 5, bt, dict(pk, **{"5:1:3": "丙"}), by_order=True)["probs"]
+    # 同字太少：拒
+    assert any("<3" in x for x in plan(led, 5, {"5:1:1": (11, "欽"), "5:1:2": (12, "定")}, {"5:1:1": "欽", "5:1:2": "定"}, by_order=True)["probs"])
+    # 书文 □ 配不上包格：照旧报空位，不因按字序放松
+    bt2 = dict(bt, **{"5:1:7": (99, "□")})
+    assert plan(led, 5, bt2, pk, by_order=True)["probs"]
+
+
+def test_by_order_seen_blank_excluded_from_alignment(tmp_path):
+    """按字序配 + 看图清单：清单里无字的 □（无裁定无卡）先不参与对位，多出的 □ 由清单退号，指定的那个被退、其余配上；没清单则多出的 □ 照旧拒。"""
+    led = Ledger.load(B, tmp_path)
+    led.append([make_line(B, 5, "S", {f"{B}:5:1:{i}": 10 + i for i in range(1, 7)})])
+    bt = {"5:1:1": (11, "甲"), "5:1:2": (12, "□"), "5:1:3": (13, "□"), "5:1:4": (14, "丙"), "5:1:5": (15, "丁"), "5:1:6": (16, "戊")}
+    pk = {"5:1:1": "甲", "5:1:2": "乙", "5:1:3": "丙", "5:1:4": "丁", "5:1:5": "戊"}
+    assert plan(led, 5, bt, pk, by_order=True)["probs"]
+    r = plan(led, 5, bt, pk, by_order=True, blank_seen={12: "图/u12.png"})
+    assert r["probs"] == [], r["probs"]
+    assert r["fills"] == [("5:1:3", "5:1:2", 13, "乙")] and r["blank_used"] == {12: "图/u12.png"}
+    r = plan(led, 5, bt, pk, by_order=True, blank_seen={12: "图/u12.png"}, carded_u={12})      # 卡还开着：不排除也不退，整页拒
+    assert r["probs"]
+
+
+def test_by_order_forced_pairs_and_blank_seen(tmp_path):
+    """书线看图指定落点：□ 没字序可对时按页图配；指定格不存在拒；指向同一新格拒；其余 □ 由看图清单退。"""
+    led = Ledger.load(B, tmp_path)
+    led.append([make_line(B, 5, "S", {f"{B}:5:3:{i}": 20 + i for i in range(1, 6)})])
+    bt = {"5:3:1": (21, "□"), "5:3:2": (22, "□"), "5:3:3": (23, "□"), "5:3:4": (24, "昭"), "5:3:5": (25, "補"), "5:3:6": (26, "并")}
+    led = Ledger.load(B, tmp_path)
+    led.append([make_line(B, 5, "S2", {f"{B}:5:3:{i}": 20 + i for i in range(1, 7)})])
+    pk = {"5:3:1": "梁", "5:3:2": "剡", "5:3:3": "令", "5:3:4": "劉", "5:3:5": "昭", "5:3:6": "補", "5:3:7": "并"}
+    fp = {"5:3:1": "5:3:1", "5:3:2": "5:3:2", "5:3:3": "5:3:3"}
+    r = plan(led, 5, bt, pk, by_order=True, forced_pairs=fp)
+    assert r["probs"] == [], r["probs"]
+    assert {(a, k) for a, k in r["pairs"]} >= {("5:3:1", "5:3:1"), ("5:3:3", "5:3:3"), ("5:3:4", "5:3:5")}
+    assert plan(led, 5, bt, pk, by_order=True, forced_pairs={"5:3:1": "5:3:99"})["probs"]
+    assert plan(led, 5, bt, pk, by_order=True, forced_pairs={"5:3:1": "5:3:1", "5:3:2": "5:3:1"})["probs"]
+    assert plan(led, 5, bt, pk, forced_pairs=fp)["probs"] is not None      # 不带 by_order 时忽略指定表
