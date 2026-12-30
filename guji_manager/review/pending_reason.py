@@ -37,6 +37,7 @@ class PendingReason(str, Enum):
     MANUAL_CELLS_REMAPPED = "manual_cells_remapped"   # S05 2026-11-26：钉子按列图几何换算位移 >3px（cv v0.9.6）
     OCCLUDED_WITH_REF = "occluded_with_ref"
     OCCLUDED_NO_REF = "occluded_no_ref"
+    HOLD_SEAL_GUARD = "hold_seal_guard"  # D03 v2：decision_trace.reason == hold:seal_channel_guard
     HARD_PAIR = "hard_pair"
     GROUP_ABSTAIN = "group_abstain"
     GROUP_CONFLICT = "group_conflict"
@@ -53,8 +54,13 @@ class PendingReason(str, Enum):
     LIB_SPARSE_AGREE = "lib_sparse_agree"
     LIB_UNRECOGNIZED = "lib_unrecognized"
     GARBLE_GATE = "garble_gate"
+    HOLD_TALL_BOX = "hold_tall_box"      # L07 v2：decision_trace.reason == hold:tall_box
+    HOLD_NO_SUPPORT = "hold_no_support"  # L08 v2：decision_trace.reason == hold:no_support
     GLYPH_PENDING = "glyph_pending"
     REF_LACUNA = "ref_lacuna"
+    REF_HINT_OCR_AGREE = "ref_hint_ocr_agree"  # R06 v2：无正式参校但 align_ref.ref_hint == OCR >= 0.80
+    REF_HINT_OCR_DIFF = "ref_hint_ocr_diff"    # R07 v2：无正式参校但 align_ref.ref_hint 有值且未达 R06
+    NO_REF_HIGH_OCR = "no_ref_high_ocr"        # R08 v2：真无参校、无 ref_hint，但 OCR >= 0.95
     REF_GAP = "ref_gap"
     REF_SIMPLIFIED = "ref_simplified"    # R05 2026-12-17：放行字是参校本的现代简体字（强简体清单），库首位不是对应繁体，退回待审（seed_admit.ref_simplified_veto）
     TABLE_UNREVIEWED = "table_unreviewed"   # T01 2026-12-22：表格格（col≥100000）机器只识字、不放行，人审（预填字另走 table_pre）
@@ -68,6 +74,8 @@ class PendingReason(str, Enum):
     MACHINE_CHANGED = "machine_changed"
     EVICT_RECHECK = "evict_recheck"      # X06 2026-12-11：撤库重审闸退回的格，原挂 seg_defect 名下，去向是库线复核
     STAGE_MISSING = "stage_missing"      # C01 2026-12-11：管线缺件（刻例数读不到等），先补件重跑
+    RECHECK_BLANK_OPEN = "recheck_blank_open"  # X09 v2：书文现为 □ 且无活跃卡的补开复审单（含宋书误标 C01）
+    RECHECK_AUDIT = "recheck_audit"            # X10 v2：未命中字级原因的其他 recheck=1 复审单（替代删除 X04 后落 unknown）
     READER_REPORT = "reader_report"      # X05 2026-12-10：读者改字意见开的条目（review/reader_items.py）
     ANCHOR_MISS = "anchor_miss"          # A01 2026-11-09 标 main 后收尾：该格挂的标点／专名按格级对照表挪不过去
     ADD_DEL = "add_del"                  # A02 同上：增删格处，标点／专名要重挂

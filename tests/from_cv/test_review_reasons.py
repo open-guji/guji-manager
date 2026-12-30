@@ -966,3 +966,88 @@ def test_default_are_variants_falls_back_safely(monkeypatch):
     monkeypatch.setattr(_cv, "__getattr__", no_both)
     assert rs._default_are_variants() is None
 
+
+def test_pending_reasons_v2():
+    """v2 第一层原因拆分：R06/R07/R08、L07/L08、D03、X09/X10、hold:* 映射与细分型。"""
+    from guji_manager.review.pending_reason import parse
+    from guji_manager.review.reasons import kind_of, detail_of
+
+    # 旧名 recheck -> X10 recheck_audit
+    assert parse("recheck") is R.RECHECK_AUDIT
+
+    # R06: ref_hint == OCR >= 0.80
+    c_agree_hi = Cell(id="v:1:1:1", char=None, ref=None, ref_hint="𡘋", ocr_top="𡘋", ocr_prob=0.97)
+    c_agree_md = Cell(id="v:2:1:2", char=None, ref=None, ref_hint="刊", ocr_top="刊", ocr_prob=0.85)
+    # R07: ref_hint present but diff / low / no_ocr
+    c_diff = Cell(id="v:3:1:3", char=None, ref=None, ref_hint="刊", ocr_top="刋", ocr_prob=0.91)
+    c_low = Cell(id="v:4:1:4", char=None, ref=None, ref_hint="刊", ocr_top="刊", ocr_prob=0.60)
+    c_noocr = Cell(id="v:5:1:5", char=None, ref=None, ref_hint="刊", ocr_top=None, ocr_prob=None)
+    # R08: true no ref + OCR >= 0.95 (Ext-B / BMP)
+    c_noref_eb = Cell(id="v:6:1:6", char=None, ref=None, ocr_top="𠓆", ocr_prob=0.98)
+    c_noref_bmp = Cell(id="v:7:1:7", char=None, ref=None, ocr_top="甲", ocr_prob=0.96)
+    # R02: true missing ref + low OCR
+    c_true_gap = Cell(id="v:8:1:8", char=None, ref=None, ocr_top="甲", ocr_prob=0.72)
+    # hold:* explicit rules
+    c_tall = Cell(id="v:9:1:9", char=None, ref=None, ocr_top="𠨶", ocr_prob=0.88, evidence={"decision_trace": {"reason": "hold:tall_box"}})
+    c_seal = Cell(id="v:11:1:11", char="甲", ref="甲", evidence={"decision_trace": {"reason": "hold:seal_channel_guard"}})
+    c_sym = Cell(id="v:12:1:12", char=None, ref=None, evidence={"decision_trace": {"reason": "hold:symbol_review"}})
+    c_nf = Cell(id="v:13:1:13", char="甲", ref="甲", evidence={"decision_trace": {"reason": "hold:near_form_risk"}})
+    c_ctx = Cell(id="v:14:1:14", char="甲", ref="甲", evidence={"decision_trace": {"reason": "hold:context_vs_ref"}})
+    # X09 / X10 recheck tickets
+    c_bo = Cell(id="v:15:1:15", recheck=True, src="script:blank-open", note="书文现为 □、这格没有开着的卡")
+    c_bo2 = Cell(id="v:16:1:16", recheck=True, recheck_origin="first_blank")
+    c_aud = Cell(id="v:17:1:17", recheck=True, src="human:WYG-HS01", recheck_origin="evidence_missing")
+
+    cells = [c_agree_hi, c_agree_md, c_diff, c_low, c_noocr, c_noref_eb, c_noref_bmp, c_true_gap, c_tall, c_seal, c_sym, c_nf, c_ctx, c_bo, c_bo2, c_aud]
+    got = _cls(cells)
+    assert got == [
+        R.REF_HINT_OCR_AGREE,
+        R.REF_HINT_OCR_AGREE,
+        R.REF_HINT_OCR_DIFF,
+        R.REF_HINT_OCR_DIFF,
+        R.REF_HINT_OCR_DIFF,
+        R.NO_REF_HIGH_OCR,
+        R.NO_REF_HIGH_OCR,
+        R.REF_GAP,
+        R.HOLD_TALL_BOX,
+        R.HOLD_SEAL_GUARD,
+        R.SYMBOL_CELL,
+        R.NEAR_FORM_GUARD,
+        R.REF_FINAL_DIFF,
+        R.RECHECK_BLANK_OPEN,
+        R.RECHECK_BLANK_OPEN,
+        R.RECHECK_AUDIT,
+    ]
+    assert kind_of(R.REF_HINT_OCR_AGREE, c_agree_hi) == "ocr_high"
+    assert kind_of(R.REF_HINT_OCR_AGREE, c_agree_md) == "ocr_mid"
+    assert kind_of(R.REF_HINT_OCR_DIFF, c_diff) == "diff"
+    assert kind_of(R.REF_HINT_OCR_DIFF, c_low) == "ocr_low"
+    assert kind_of(R.REF_HINT_OCR_DIFF, c_noocr) == "no_ocr"
+    assert kind_of(R.NO_REF_HIGH_OCR, c_noref_eb) == "ext_b"
+    assert kind_of(R.NO_REF_HIGH_OCR, c_noref_bmp) == "bmp"
+    assert kind_of(R.HOLD_TALL_BOX, c_tall) == "ext_b"
+    assert kind_of(R.REF_FINAL_DIFF, c_ctx) == "ctx_vs_ref"
+    assert kind_of(R.RECHECK_AUDIT, c_aud) == "evidence_missing"
+    assert detail_of(R.REF_HINT_OCR_AGREE, c_agree_hi) == "𡘋:0.97"
+    assert detail_of(R.REF_HINT_OCR_DIFF, c_diff) == "刊>刋"
+    assert detail_of(R.NO_REF_HIGH_OCR, c_noref_eb) == "𠓆:0.98"
+    # hold:no_support fires when no higher rule applies
+    c_nosup_clean = Cell(id="v:1:1:18", char="甲", ref="甲", doubts=[], evidence={"decision_trace": {"reason": "hold:no_support"}})
+    assert classify(c_nosup_clean, build_context([c_nosup_clean])) is R.LIB_UNRECOGNIZED
+    c_nosup_only = Cell(id="v:1:1:19", char=None, ref="□", evidence={"decision_trace": {"reason": "hold:no_support"}})
+    assert classify(c_nosup_only, build_context([c_nosup_only])) is R.REF_LACUNA
+    c_nosup_bare = Cell(id="v:1:1:20", char=None, ref=None, ref_by_design=True, evidence={"decision_trace": {"reason": "hold:no_support"}})
+    assert classify(c_nosup_bare, build_context([c_nosup_bare])) is R.REF_NONE_SOLO
+    c_nosup_only_ref = Cell(id="v:1:1:20b", char="甲", ref="甲", ref_op="equal", cands=[["甲", 0.9]], doubts=[], evidence={"decision_trace": {"reason": "hold:no_support"}})
+    assert classify(c_nosup_only_ref, build_context([c_nosup_only_ref])) is R.LIB_UNRECOGNIZED
+    # HOLD_NO_SUPPORT fires directly when R02/R04/L04 don't claim it (e.g., non-empty cands/no ref with ref_by_design=False -> R02 wins by design)
+    assert R.HOLD_NO_SUPPORT.spec.code == "L08" and R.HOLD_NO_SUPPORT.spec.priority == 67
+    # lib_missing OCR tier kind
+    c_lm = Cell(id="v:1:1:21", char="甲", ref="乙", doubts=["lib_miss"], ocr_top="乙", ocr_prob=0.96)
+    assert kind_of(R.LIB_MISSING, c_lm) == "ocr_high"
+    # 12+ R06/R08 cells on one page must NOT trigger SEG_PAGE_UNALIGNED
+    pg = [Cell(id=f"v:20:1:{i}", ref=None, ref_hint="𡘋", ocr_top="𡘋", ocr_prob=0.97) for i in range(6)] + \
+         [Cell(id=f"v:20:2:{i}", ref=None, ocr_top="𠓆", ocr_prob=0.98) for i in range(6)]
+    assert set(_cls(pg)) == {R.REF_HINT_OCR_AGREE, R.NO_REF_HIGH_OCR}
+
+
