@@ -1,1 +1,0 @@
-- 新增 `datastore/changes_tables.py`：changes 按工作区分表的表名函数、建表和计数行语句（尚无调用方，上线前行为不变）；请求头加 `x-guji-client`（让 Worker 区分新旧 manager）。
