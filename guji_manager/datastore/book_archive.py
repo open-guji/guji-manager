@@ -197,14 +197,44 @@ def restore_book(conn, store, prefix: str, *, commit=None) -> dict:
     return res
 
 
-def delete_book(conn, ws: str, books: list[str] | None = None) -> dict[str, int]:
-    """删本库里这本书的行（ws 表＋按书号的表）。只给本机节点／测试库用；线上删要用户定，且先登记 archived_book（触发器据此不写删除账）。"""
-    n = {}
-    for t in sorted([*ws_tables(conn), *book_tables(conn)], key=lambda x: x == "workspaces"):   # 被外键指的 workspaces 最后删
-        if t in BOOK_TABLES:
-            bs = books or [ws]
-            cur = conn.execute(f'DELETE FROM "{t}" WHERE book IN ({",".join("?" * len(bs))})', bs)
+def keep_items(conn, ws: str, books: list[str] | None = None) -> set[str]:
+    """要留的待审条目 id：读者投过票／提过意见的、条目下有讨论回帖的（Sheldon 12-30：有价值的读者反馈、讨论保留）。"""
+    import re
+    keep = {r[0] for r in _q(conn, "SELECT DISTINCT item FROM text_decision WHERE ws = ? AND level = 'reader' AND item IS NOT NULL", [ws])}
+    have = {r[0] for r in _q(conn, "SELECT name FROM sqlite_master WHERE type='table'")}
+    bs = books or [ws]
+    ph = ",".join("?" * len(bs))
+    if "web_inbox" in have:
+        for (k,) in _q(conn, f"SELECT key FROM web_inbox WHERE kind = 'thread' AND book IN ({ph})", bs):
+            m = re.search(r"item~(pi_[0-9a-f]{12})", k)
+            if m:
+                keep.add(m.group(1))
+    if "discuss_reply" in have:
+        keep |= {r[0] for r in _q(conn, f"SELECT DISTINCT ref_id FROM discuss_reply WHERE book IN ({ph}) AND ref_id LIKE 'pi\\_%' ESCAPE '\\'", bs)}
+    return keep
+
+
+def delete_book(conn, ws: str, books: list[str] | None = None, *, keep_feedback: bool = True) -> dict[str, int]:
+    """删本库里这本书的行。keep_feedback（缺省）：读者回帖（web_inbox、discuss_reply）整表留；text_decision 只留读者提交的行和有留存条目的行；
+    待审条目只留 keep_items；workspaces 行留（留存行外键指它）。只给本机节点／测试库用；线上删要用户定。
+    线上删前先登记 archived_book（触发器据此不写删除账）。"""
+    n: dict[str, int] = {}
+    keep = keep_items(conn, ws, books) if keep_feedback else set()
+    conn.execute("CREATE TEMP TABLE IF NOT EXISTS _keep_items (id TEXT PRIMARY KEY)")
+    conn.execute("DELETE FROM _keep_items")
+    conn.executemany("INSERT OR IGNORE INTO _keep_items VALUES (?)", [(k,) for k in keep])
+    for t in sorted(ws_tables(conn), key=lambda x: x == "workspaces"):
+        if t == "workspaces" and keep_feedback:
+            continue
+        if keep_feedback and t == "pending_items":
+            cur = conn.execute('DELETE FROM pending_items WHERE ws = ? AND item_id NOT IN (SELECT id FROM _keep_items)', [ws])
+        elif keep_feedback and t == "text_decision":
+            cur = conn.execute("DELETE FROM text_decision WHERE ws = ? AND level <> 'reader' AND (item IS NULL OR item NOT IN (SELECT id FROM _keep_items))", [ws])
         else:
             cur = conn.execute(f'DELETE FROM "{t}" WHERE ws = ?', [ws])
         n[t] = cur.rowcount
+    if not keep_feedback:
+        bs = books or [ws]
+        for t in book_tables(conn):
+            n[t] = conn.execute(f'DELETE FROM "{t}" WHERE book IN ({",".join("?" * len(bs))})', bs).rowcount
     return n
