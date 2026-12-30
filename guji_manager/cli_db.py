@@ -455,6 +455,28 @@ def _log_lock_waive(ws: str, action: str, why: str, msg: str) -> None:
         pass
 
 
+def _archive_book_cmd(args) -> dict:
+    """整本归档的导出与恢复（不删中心库）：db archive-book <目录> --ws <工作区>；db restore-book <目录>。
+    目录里放 <表>.jsonl.gz 和 manifest.json；连的库由 --branch／GUJI_DATA_BRANCH 定（本机节点见 doc/数据库/本机节点.md）。"""
+    from .datastore import book_archive as ba
+    if len(args.args) != 1:
+        raise SystemExit(f"db {args.action} 要一个位置参数：存放目录")
+    store = ba.DirStore(args.args[0])
+    if args.action == "restore-book":
+        conn = _pg_conn(args.branch)
+        res = ba.restore_book(conn, store, "", commit=getattr(conn, "commit", None))
+        if any(v != "ok" for v in res.values()):
+            raise SystemExit(f"恢复后核对不符：{ {t: v for t, v in res.items() if v != 'ok'} }")
+        return {"restored": len(res), "tables": res}
+    if not args.ws or len(args.ws) != 1:
+        raise SystemExit("db archive-book 要且只要一个 --ws <工作区 id>")
+    man = ba.export_book(_pg_conn(args.branch), args.ws[0], store, "")
+    bad = {t: v for t, v in ba.verify_archive(store, "").items() if v != "ok"}
+    if bad:
+        raise SystemExit(f"导出读回核对不符：{bad}")
+    return {"ws": args.ws[0], "rows": {t: m["rows"] for t, m in man.items() if t != "_meta"}, "verified": True, "deleted": False}
+
+
 def cmd_db(args) -> None:
     if args.action == "where":
         from . import dbconfig
@@ -462,6 +484,9 @@ def cmd_db(args) -> None:
         return
     if args.action == "history":
         _print(history_cmd(args))
+        return
+    if args.action in ("archive-book", "restore-book"):
+        _print(_archive_book_cmd(args))
         return
     if args.args and args.action in ("pull", "push", "sync", "status", "diff", "migrate", "init", "verify"):
         # 多出的位置参数原先被静默吞掉：`--only A B C`（老写法只认 A）时 B、C 没推也不报（11-26 全唐文救回人裁漏推）
@@ -713,7 +738,7 @@ def history_cmd(args) -> dict:
 
 def add_parser(sub) -> None:
     p = sub.add_parser("db", help="中心库：init / migrate / pull / push / status / branch / import（GUJI-606/608）；verify 只读核对库里的文件拼不拼得回；where 看各库连到哪")
-    p.add_argument("action", choices=["status", "init", "migrate", "pull", "push", "sync", "branch", "import", "diff", "where", "history", "verify"])
+    p.add_argument("action", choices=["status", "init", "migrate", "pull", "push", "sync", "branch", "import", "diff", "where", "history", "verify", "archive-book", "restore-book"])
     p.add_argument("args", nargs="*", help="branch 的子命令与分支名；history 的文件路径")
     p.add_argument("-w", "--workspace", default=None, help="工作区仓根（含 workspace.yaml）；不给读 GUJI_WORKSPACE")
     p.add_argument("--branch", default=None,
