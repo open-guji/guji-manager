@@ -123,3 +123,15 @@ def test_local_read_uid_ledger(tmp_path, monkeypatch):
 def test_scope_same_as_workcopy():
     from guji_manager.datastore import workcopy
     assert tuple(gitmode.DATA_SCOPE) == tuple(workcopy.SCOPE)
+
+
+def test_changed_web_files(tmp_path):
+    a, _ = _clone_pair(tmp_path)
+    (a / "feedback/lists/pending/b").mkdir(parents=True)
+    (a / "feedback/lists/pending/b/001.items.jsonl").write_text("{}\n")
+    assert gitmode._changed_web_files(a) == ["feedback/lists/pending/b/001.items.jsonl"]
+    gitmode.push(a)
+    _run("git", "update-ref", "refs/guji/guji-web-synced", "HEAD", cwd=a)
+    assert gitmode._changed_web_files(a) == []
+    (a / "feedback/lists/pending/b/001.items.jsonl").write_text("{}\n{}\n")
+    assert gitmode._changed_web_files(a) == ["feedback/lists/pending/b/001.items.jsonl"]

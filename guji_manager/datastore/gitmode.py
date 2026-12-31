@@ -257,3 +257,61 @@ def local_read(sql: str, params) -> tuple[list, list] | None:
     cur = db.execute(sql, list(params))
     cols = [c[0] for c in cur.description] if cur.description else []
     return cols, [tuple(r) for r in cur.fetchall()]
+
+
+# ---- 网站要读的表（待审条目）从书仓同步进 D1 ----
+WEB_PATHS = ("feedback/lists/pending/",)
+_SYNCED_REF = "guji-web-synced"
+
+
+def _changed_web_files(ws_dir: Path) -> list[str]:
+    """上次同步（``refs/guji/web-synced``）以来改过的待审文件；没记录就是全部。"""
+    base = _git(ws_dir, "rev-parse", "--verify", "-q", f"refs/guji/{_SYNCED_REF}", check=False).stdout.strip()
+    if base:
+        out = _git(ws_dir, "diff", "--name-only", base, "HEAD", "--", *WEB_PATHS, check=False).stdout.split("\n")
+    else:
+        out = _git(ws_dir, "ls-files", "--", *WEB_PATHS).stdout.split("\n")
+    wt = _git(ws_dir, "status", "--porcelain", "-uall", "--", *WEB_PATHS).stdout.splitlines()
+    out += [l[3:] for l in wt if len(l) > 3]
+    return sorted({p.strip() for p in out if p.strip()})
+
+
+def web_sync(ws_dir: Path, *, runner, only: list[str] | None = None, dry_run: bool = False) -> dict:
+    """把书仓里待审条目的新增行推进 D1（网站 pending_live 读它）。
+
+    做法：在临时数据目录里先从 D1 拉这几个文件当基准，再把书仓里的版本盖上去，用现成的 ``db push --only`` 推差异
+    （只追加、带版本守卫）。书仓是真源：D1 里这些行只是给网站读的派生，不会往书仓回写。"""
+    import tempfile
+    # runner＝cli_db.only_workspace，由调用方传进来（本模块被 d1conn 引用，不能反过来 import CLI，免得 import 环）
+    ws_dir = Path(ws_dir)
+    rw = _repo_and_ws() if os.environ.get("GUJI_WORKSPACE") == str(ws_dir) else None
+    ws_id = rw[1] if rw else _ID_RE.search((ws_dir / WS_YAML).read_text(encoding="utf-8")).group(1)
+    files = list(only) if only else _changed_web_files(ws_dir)
+    files = [f for f in files if any(f.startswith(p) for p in WEB_PATHS) and (ws_dir / f).is_file()]
+    if not files:
+        return {"mode": "git", "web_sync": "nothing", "files": 0}
+    with tempfile.TemporaryDirectory(prefix="guji-websync-") as tmp:
+        tmp = Path(tmp)
+        shadow_ws = tmp / "ws"
+        data = tmp / "home" / "main" / ws_id
+        shadow_ws.mkdir()
+        data.mkdir(parents=True)
+        text = (ws_dir / WS_YAML).read_text(encoding="utf-8")
+        (shadow_ws / WS_YAML).write_text(_STORAGE_RE.sub("# storage: git", text), encoding="utf-8")
+        (shadow_ws / ".central.json").write_text('{"ws": "%s", "branch": "main"}' % ws_id, encoding="utf-8")
+        old = os.environ.get("GUJI_DATA_HOME")
+        os.environ["GUJI_DATA_HOME"] = str(tmp / "home")
+        try:
+            runner("pull", shadow_ws, files, force=True)
+            for f in files:
+                (data / f).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(ws_dir / f, data / f)
+            res = runner("push", shadow_ws, files, dry_run=dry_run)
+        finally:
+            if old is None:
+                os.environ.pop("GUJI_DATA_HOME", None)
+            else:
+                os.environ["GUJI_DATA_HOME"] = old
+    if not dry_run:
+        _git(ws_dir, "update-ref", f"refs/guji/{_SYNCED_REF}", "HEAD")
+    return {"mode": "git", "web_sync": res, "files": len(files)}

@@ -480,15 +480,29 @@ def _archive_book_cmd(args) -> dict:
     return res
 
 
+def _with_web_sync(res: dict, ws_dir: Path, gitmode, dry_run: bool) -> dict:
+    """git 推完再把待审条目新行同步进 D1（网站读）；同步失败不算推送失败，记下来下次 ``db web-sync`` 补。"""
+    if dry_run:
+        return res
+    try:
+        res["web_sync"] = gitmode.web_sync(ws_dir, runner=only_workspace)
+    except Exception as e:  # noqa: BLE001
+        res["web_sync_error"] = f"{type(e).__name__}: {str(e)[:300]}（git 已推；稍后 guji db web-sync -w … 补同步）"
+        print("⚠️ " + res["web_sync_error"], file=sys.stderr)
+    return res
+
+
 def _git_mode_cmd(args, ws_dir: Path, gitmode) -> dict:
     """git 模式（workspace.yaml 有 ``storage: git``）：pull／push／sync／status 走书仓。"""
     try:
         if args.action == "pull":
             return gitmode.pull(ws_dir)
         if args.action == "push":
-            return gitmode.push(ws_dir, dry_run=args.dry_run)
+            return _with_web_sync(gitmode.push(ws_dir, dry_run=args.dry_run), ws_dir, gitmode, args.dry_run)
         if args.action == "sync":
-            return gitmode.sync(ws_dir, dry_run=args.dry_run)
+            res = gitmode.sync(ws_dir, dry_run=args.dry_run)
+            res["push"] = _with_web_sync(res["push"], ws_dir, gitmode, args.dry_run)
+            return res
         return gitmode.status(ws_dir)
     except gitmode.GitModeError as e:
         raise SystemExit(f"✗ {e}")
@@ -543,6 +557,30 @@ def cmd_db(args) -> None:
             return
     if args.action == "to-git":
         _print(_to_git_cmd(args, ws_dir))
+        return
+    if args.action == "git-register":
+        # 把工作区登记成「书仓为真源」：Worker 对它的事件／整文件写口回 409 git_storage（待审条目文件除外）。写 main 库，要主令牌
+        from .datastore import gitmode
+        from .datastore.d1conn import HttpBackend
+        from ._cv import workspace_id
+        if ws_dir is None or not gitmode.is_git_mode(ws_dir):
+            raise SystemExit("db git-register 只用于 git 模式的工作区（先 db to-git 并把仓推上去）")
+        ws_id = workspace_id(ws_dir)
+        if args.dry_run:
+            _print({"dry_run": True, "would_register": ws_id})
+            return
+        b = HttpBackend(branch=_branch())
+        b.batch([("INSERT OR REPLACE INTO db_meta (key, value) VALUES (?, ?)", [f"git_ws:{ws_id}", "1"])], None)
+        _print({"registered": ws_id, "key": f"git_ws:{ws_id}"})
+        return
+    if args.action == "web-sync":
+        from .datastore import gitmode
+        if ws_dir is None or not gitmode.is_git_mode(ws_dir):
+            raise SystemExit("db web-sync 只用于 git 模式的工作区（-w <仓>，workspace.yaml 有 storage: git）")
+        try:
+            _print(gitmode.web_sync(ws_dir, runner=only_workspace, only=args.only, dry_run=args.dry_run))
+        except gitmode.GitModeError as e:
+            raise SystemExit(f"✗ {e}")
         return
     if getattr(args, "approve_voids", None):
         os.environ["GUJI_APPROVE_VOIDS"] = args.approve_voids.strip()
@@ -786,7 +824,7 @@ def history_cmd(args) -> dict:
 
 def add_parser(sub) -> None:
     p = sub.add_parser("db", help="中心库：init / migrate / pull / push / status / branch / import（GUJI-606/608）；verify 只读核对库里的文件拼不拼得回；where 看各库连到哪")
-    p.add_argument("action", choices=["status", "init", "migrate", "pull", "push", "sync", "branch", "import", "diff", "where", "history", "verify", "archive-book", "restore-book", "to-git"])
+    p.add_argument("action", choices=["status", "init", "migrate", "pull", "push", "sync", "branch", "import", "diff", "where", "history", "verify", "archive-book", "restore-book", "to-git", "web-sync", "git-register"])
     p.add_argument("args", nargs="*", help="branch 的子命令与分支名；history 的文件路径")
     p.add_argument("-w", "--workspace", default=None, help="工作区仓根（含 workspace.yaml）；不给读 GUJI_WORKSPACE")
     p.add_argument("--branch", default=None,
