@@ -1,0 +1,73 @@
+# -*- coding: utf-8 -*-
+"""整本归档的书：定时任务一律跳过（用户 12-30：「这个就是归档了，应该有某个地方设置，让收票任务直到看到归档就不看了」）。
+
+唯一的开关是中心库登记表 ``archived_book``：有行＝已归档，跳过；登记行删掉（``guji db restore-book`` 全部核对通过后删）＝自动恢复处理。
+每轮现读、不缓存。读不到（表还没建、网络）当没有归档书照跑：跳过只是省掉注定失败的活，读不到不能让所有书停摆。
+
+归档后读者新提交的票照收（Worker 不拦），这里只数出来写进日志：不落、不删、不动游标。数目比见过的最大值少＝有人删了新票，要报。
+"""
+from __future__ import annotations
+
+import sys
+
+
+def _conn(conn):
+    if conn is not None:
+        return conn
+    from .d1conn import connect
+    return connect("main")
+
+
+def load(conn=None) -> dict[str, dict]:
+    """``{书号或工作区号: {ws, book, archived_at}}``；读不到返回 ``{}``。"""
+    try:
+        rows = _conn(conn).execute("SELECT ws, book, archived_at FROM archived_book").fetchall()
+    except (Exception, SystemExit) as e:  # noqa: BLE001 —— 见模块说明：读不到照跑（没令牌时 connect 抛 SystemExit）
+        print(f"[archived] 读不到归档登记（{type(e).__name__}: {str(e)[:200]}），当没有归档书照跑", flush=True)
+        return {}
+    out: dict[str, dict] = {}
+    for ws, book, at in rows:
+        rec = {"ws": ws, "book": book, "archived_at": at}
+        out[ws] = rec
+        out[book] = rec
+    return out
+
+
+def new_tickets(rec: dict, conn=None) -> int | None:
+    """归档之后读者提交的网站票数（text_decision 读者行＋web_inbox 的精校票／改字意见）；读不到返回 None。"""
+    try:
+        c = _conn(conn)
+        a = c.execute("SELECT count(*) FROM text_decision WHERE ws = ? AND level = 'reader' AND COALESCE(ingested_at, ts) >= ?",
+                      [rec["ws"], rec["archived_at"]]).fetchone()
+        b = c.execute("SELECT count(*) FROM web_inbox WHERE kind IN ('cellreview', 'charfix') AND book = ? AND received_at >= ?",
+                      [rec["book"], rec["archived_at"]]).fetchone()
+        return int(a[0] or 0) + int(b[0] or 0)
+    except (Exception, SystemExit) as e:  # noqa: BLE001 —— 只是报数
+        print(f"[archived] 数不了 {rec['book']} 归档后的新票（{type(e).__name__}: {str(e)[:200]}）", flush=True)
+        return None
+
+
+def skip_reason(rec: dict, n: int | None) -> str:
+    tail = "归档后新网站票数读不到" if n is None else f"归档后新网站票 {n} 张（留在库里，不落）"
+    return f"已归档（{rec['archived_at']}），跳过；{tail}"
+
+
+def drop_alert(seen: dict, book: str, n: int | None) -> str:
+    """``seen`` 是跨轮状态 ``{书: 见过的最大票数}``（就地更新）。比最大值少返回报警行，否则空串。"""
+    if n is None:
+        return ""
+    top = int(seen.get(book) or 0)
+    if n < top:
+        return f"::error title=归档书新票减少 {book}::归档后新网站票从 {top} 张变成 {n} 张（归档书的票不该被删，查是谁删的）"
+    seen[book] = n
+    return ""
+
+
+def keep_live(books: list[str], conn=None) -> list[str]:
+    """书目里去掉整本归档的（给按书跑的核对、监控脚本用），去掉的打一行。"""
+    arch = load(conn)
+    gone = [b for b in books if b in arch]
+    if gone:
+        print(f"[archived] 已归档，跳过：{' '.join(gone)}", file=sys.stderr, flush=True)
+    return [b for b in books if b not in arch]
+

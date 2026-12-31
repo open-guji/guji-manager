@@ -97,6 +97,8 @@ def main(argv=None):
     ap.add_argument("--books", nargs="+", default=DEFAULT_BOOKS)
     ap.add_argument("--out", default=None, help="有漏时把清单 tsv 写到这个目录")
     a = ap.parse_args(argv)
+    from ..datastore import archived
+    a.books = archived.keep_live(a.books)
     rows, per = run(a.books)
     diffs = parity_diffs(set(a.books))
     if diffs:

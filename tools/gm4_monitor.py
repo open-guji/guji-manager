@@ -1256,6 +1256,9 @@ def main():
     a = ap.parse_args()
     if a.out:
         OUT.append(open(a.out, "a", encoding="utf-8"))
+    from guji_manager.datastore import archived        # 整本归档的书不出指标（用户 12-30）
+    WS_ALL[:] = archived.keep_live(WS_ALL)
+    BORROW_SOURCE_WS[:] = archived.keep_live(BORROW_SOURCE_WS)
     _step(ai_basis_remaining)
     _step(human_origin_remaining)
     _step(board_vs_live)

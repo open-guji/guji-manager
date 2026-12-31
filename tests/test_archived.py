@@ -1,0 +1,113 @@
+"""整本归档的书，定时任务自动跳过（用户 12-30「让收票任务直到看到归档就不看了」）；登记撤了自动恢复。"""
+import json
+import sqlite3
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+import collect_gate as G  # noqa: E402
+import land_web_loop as L  # noqa: E402
+
+from guji_manager.datastore import archived as A  # noqa: E402
+from guji_manager.datastore import book_archive as ba  # noqa: E402
+
+AT = "2026-12-31T00:20:00Z"
+ARCH_DDL = "CREATE TABLE archived_book (ws TEXT, book TEXT, archived_at TEXT, archive_uri TEXT, manifest_sha TEXT, rows INTEGER, note TEXT, PRIMARY KEY (ws, book))"
+
+
+def _db(ws="w1", book="b1"):
+    con = sqlite3.connect(":memory:")
+    con.execute(ARCH_DDL)
+    con.execute("CREATE TABLE text_decision (ws TEXT, level TEXT, ts TEXT, ingested_at TEXT)")
+    con.execute("CREATE TABLE web_inbox (kind TEXT, book TEXT, received_at TEXT)")
+    con.execute("INSERT INTO archived_book (ws, book, archived_at) VALUES (?,?,?)", (ws, book, AT))
+    return con
+
+
+def test_load_keys_by_book_and_ws_and_fails_open():
+    arch = A.load(_db())
+    assert arch["w1"] is arch["b1"] and arch["b1"]["archived_at"] == AT
+    assert A.load(sqlite3.connect(":memory:")) == {}          # 没有登记表：当没有归档书照跑
+
+
+def test_new_tickets_count_only_after_archive():
+    con = _db()
+    con.executemany("INSERT INTO text_decision VALUES (?,?,?,?)", [
+        ("w1", "reader", "2026-12-30T00:00:00Z", "2026-12-30T00:00:01Z"),   # 归档前的不算
+        ("w1", "reader", "2026-12-31T01:00:00Z", "2026-12-31T01:00:01Z"),
+        ("w1", "reader", "2026-12-31T02:00:00Z", None),                     # 没有入库时间按票面时间
+        ("w1", "human", "2026-12-31T02:00:00Z", None),                      # 不是读者票
+        ("w2", "reader", "2026-12-31T02:00:00Z", None)])
+    con.executemany("INSERT INTO web_inbox VALUES (?,?,?)", [
+        ("cellreview", "b1", "2026-12-31T03:00:00.000Z"), ("charfix", "b1", "2026-12-07T00:00:00.000Z"),
+        ("thread", "b1", "2026-12-31T03:00:00.000Z")])
+    rec = A.load(con)["b1"]
+    assert A.new_tickets(rec, con) == 3
+    assert "归档后新网站票 3 张" in A.skip_reason(rec, 3)
+    assert A.new_tickets(rec, sqlite3.connect(":memory:")) is None
+
+
+def test_drop_alert_keeps_high_water():
+    seen = {}
+    assert A.drop_alert(seen, "b1", 3) == "" and seen == {"b1": 3}
+    assert "从 3 张变成 1 张" in A.drop_alert(seen, "b1", 1)
+    assert A.drop_alert(seen, "b1", 2) and seen == {"b1": 3}   # 回不到原数一直报
+    assert A.drop_alert(seen, "b1", None) == "" and A.drop_alert(seen, "b1", 4) == "" and seen == {"b1": 4}
+
+
+def test_collect_gate_skips_archived_even_when_bypassed(tmp_path, monkeypatch):
+    out = tmp_path / "out"
+    monkeypatch.setenv("GITHUB_OUTPUT", str(out))
+    monkeypatch.setattr(G, "archived_why", lambda b: "已归档" if b == "b1" else "")
+    monkeypatch.setattr(G, "max_seq", lambda b: (_ for _ in ()).throw(AssertionError("不该读票号")))
+    G.main(["check", "b1"])
+    G.main(["check", "b1", "--bypass"])
+    G.main(["check", "b2", "--bypass"])
+    assert out.read_text().splitlines() == ["skip=true", "skip=true", "skip=false"]
+
+
+def test_land_web_skips_archived_and_resumes(monkeypatch, tmp_path, capsys):
+    sp = tmp_path / "st.json"
+    monkeypatch.setenv("LAND_WEB_STATE", str(sp))
+    rec = {"ws": "a", "book": "a", "archived_at": AT}
+    arch, count, ran = {"a": rec}, [3], []
+    monkeypatch.setattr(L.archived, "load", lambda *x: dict(arch))
+    monkeypatch.setattr(L.archived, "new_tickets", lambda r, c=None: count[0])
+    monkeypatch.setattr(L, "cursors", lambda: {"a": 5, "b": 7})
+    monkeypatch.setattr(L.vol_gate, "fetch_lock", lambda book="": ("状态：已解锁", ""))
+    monkeypatch.setattr(L, "one", lambda b, s, t, x=None: (ran.append(b), {"book": b, "rc": 0})[1])
+    monkeypatch.setattr(L, "sweep_after", lambda b, r, t=900: None)
+    try:
+        L.main(["--once"])
+        assert ran == ["b"]
+        assert "归档后新网站票 3 张" in capsys.readouterr().out
+        assert json.loads(sp.read_text(encoding="utf-8"))["_archived"] == {"a": 3}
+        count[0] = 1
+        L.main(["--once", "--books", "a"])                  # 手动点名也不落
+        out = capsys.readouterr().out
+        assert ran == ["b"] and "归档书新票减少 a" in out
+        assert L.gate("a")                                  # 控制台补落走 gate，同样挡
+        arch.clear()                                        # 恢复：登记撤了，下一轮照常处理
+        L.main(["--once"])
+        assert ran == ["b", "a"]
+    finally:
+        L._ARCHIVED.clear()
+
+
+def test_restore_removes_registry_row_only_when_verified(tmp_path):
+    con = sqlite3.connect(":memory:")
+    con.executescript((Path(ba.__file__).parent / "schema_d1.sql").read_text(encoding="utf-8"))
+    con.execute("CREATE TABLE IF NOT EXISTS " + ARCH_DDL.split("TABLE ", 1)[1])
+    con.execute("INSERT INTO workspaces (ws, dir, src_path, raw, rev) VALUES ('w1','w1','workspace.yaml','{}',1)")
+    store = ba.DirStore(str(tmp_path))
+    ba.export_book(con, "w1", store, "a")
+    con.execute("INSERT INTO archived_book (ws, book, archived_at) VALUES ('w1','w1',?)", (AT,))
+    con.execute("INSERT INTO archived_book (ws, book, archived_at) VALUES ('w2','w2',?)", (AT,))
+    assert set(ba.restore_book(con, store, "a").values()) == {"ok"}
+    assert [r[0] for r in con.execute("SELECT ws FROM archived_book")] == ["w2"]
+
+
+def test_keep_live_drops_archived_books(monkeypatch, capsys):
+    monkeypatch.setattr(A, "load", lambda conn=None: {"b1": {"ws": "b1", "book": "b1", "archived_at": AT}})
+    assert A.keep_live(["a", "b1", "c"]) == ["a", "c"]
+    assert "已归档，跳过：b1" in capsys.readouterr().err

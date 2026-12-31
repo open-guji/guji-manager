@@ -47,6 +47,7 @@ def test_unchanged_skips_only_same_seq_within_full_interval():
 def test_main_reads_cursor_once_and_records_only_ok(monkeypatch, tmp_path):
     sp = tmp_path / "st.json"
     monkeypatch.setenv("LAND_WEB_STATE", str(sp))
+    monkeypatch.setattr(L.archived, "load", lambda *a: {})
     calls = {"cur": 0, "one": []}
 
     def cur():
