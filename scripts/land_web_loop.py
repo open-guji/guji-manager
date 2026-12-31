@@ -368,7 +368,9 @@ def main(argv=None) -> int:
         rnd += 1
         _ARCHIVED.clear()
         _ARCHIVED.update(archived.load())
-        for b in books:
+        # 归档书不在书目里（库里一张票都没有了）也要数：新票被整批删光时正是这种情形，不数就报不出来
+        gone = [] if forced else sorted({r["book"] for r in _ARCHIVED.values()} - set(books))
+        for b in [*gone, *books]:
             if time.time() > end:
                 break
             if b in _ARCHIVED:
