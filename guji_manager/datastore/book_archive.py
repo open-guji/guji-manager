@@ -215,7 +215,7 @@ def keep_items(conn, ws: str, books: list[str] | None = None) -> set[str]:
 
 
 def delete_book(conn, ws: str, books: list[str] | None = None, *, keep_feedback: bool = True) -> dict[str, int]:
-    """删本库里这本书的行。keep_feedback（缺省）：读者回帖（web_inbox、discuss_reply）整表留；text_decision 只留读者提交的行和有留存条目的行；
+    """删本库里这本书的行。keep_feedback（缺省）：读者回帖（web_inbox、discuss_reply）整表留；text_decision 只留读者提交的行、有留存条目的行、已确认但还没落地（consumed=0）的行；
     待审条目只留 keep_items；workspaces 行留（留存行外键指它）。只给本机节点／测试库用；线上删要用户定。
     线上删前先登记 archived_book（触发器据此不写删除账）。"""
     n: dict[str, int] = {}
@@ -229,7 +229,7 @@ def delete_book(conn, ws: str, books: list[str] | None = None, *, keep_feedback:
         if keep_feedback and t == "pending_items":
             cur = conn.execute('DELETE FROM pending_items WHERE ws = ? AND item_id NOT IN (SELECT id FROM _keep_items)', [ws])
         elif keep_feedback and t == "text_decision":
-            cur = conn.execute("DELETE FROM text_decision WHERE ws = ? AND level <> 'reader' AND (item IS NULL OR item NOT IN (SELECT id FROM _keep_items))", [ws])
+            cur = conn.execute("DELETE FROM text_decision WHERE ws = ? AND level <> 'reader' AND NOT (confirmed = 1 AND consumed = 0) AND (item IS NULL OR item NOT IN (SELECT id FROM _keep_items))", [ws])
         else:
             cur = conn.execute(f'DELETE FROM "{t}" WHERE ws = ?', [ws])
         n[t] = cur.rowcount
