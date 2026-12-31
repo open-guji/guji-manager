@@ -194,6 +194,12 @@ def restore_book(conn, store, prefix: str, *, commit=None) -> dict:
             h = (h + int.from_bytes(hashlib.sha256(_line(r)).digest(), "big")) % _M
             n += 1
         res[t] = "ok" if (n == m["rows"] and format(h, "064x") == m["sum_sha256"]) else f"行数 {n}/{m['rows']}，哈希{'对' if format(h, '064x') == m['sum_sha256'] else '不对'}"
+    # 全部核对通过才撤归档登记：定时任务按这张表跳过归档书，撤了就自动恢复处理
+    if all(v == "ok" for v in res.values()) and _q(conn, "SELECT 1 FROM sqlite_master WHERE type='table' AND name='archived_book'"):
+        for b in books:
+            conn.execute("DELETE FROM archived_book WHERE ws = ? AND book = ?", [ws, b])
+        if commit:
+            commit()
     return res
 
 

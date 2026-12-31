@@ -172,8 +172,8 @@ jobs:
           GUJI_CV_ROOT: ${{ github.workspace }}/open-guji-cv
           BYPASS: ${{ (inputs.full || inputs.only != '' || inputs.collect_dry || inputs.dry_run) && '1' || '' }}
         run: |
-          if [ -n "$BYPASS" ]; then echo "手动／全量／演练：不走闸"; echo "skip=false" >> "$GITHUB_OUTPUT"; exit 0; fi
-          python guji-manager/scripts/collect_gate.py check "${{ matrix.book }}"
+          # 已归档的书（中心库 archived_book）手动、全量、演练也跳过；票号闸只对定时增量
+          python guji-manager/scripts/collect_gate.py check "${{ matrix.book }}" ${BYPASS:+--bypass}
       # 收单停摆告警（12-24 殿本收单连败 6 小时没人发现）：有票欠收、距上次跑通超 COLLECT_STALE_HOURS（缺省 4）小时，开／追加 issue
       - name: 收单停摆告警
         if: steps.gate.outputs.stale == 'true'

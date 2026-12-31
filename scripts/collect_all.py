@@ -249,6 +249,15 @@ def main():
         voted = {k: v for k, v in voted.items() if k in only}
     dirs = ws_index()
     summary = ["# 定时收单", ""]
+    from guji_manager.datastore import archived
+    arch = archived.load()
+    for book_id in sorted(voted):
+        rec = arch.get(book_id) or arch.get((dirs.get(book_id) or ("",))[0])
+        if rec:                                      # 已整本归档：不收、不算失败（12-30 用户定）
+            line = f"- {book_id}：{archived.skip_reason(rec, archived.new_tickets(rec))}"
+            print(f"[collect-all] {line[2:]}", flush=True)
+            summary.append(line)
+            del voted[book_id]
     print("有票的书：", voted)
     if a.dry_run:
         return
