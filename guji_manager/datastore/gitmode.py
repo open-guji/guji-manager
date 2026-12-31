@@ -21,10 +21,10 @@ import subprocess
 import time
 from pathlib import Path
 
-from .workcopy import SCOPE, WS_YAML
 
 #: 进书仓的数据范围（同 workcopy.SCOPE，字形库账本在 GS 之内）
-DATA_SCOPE = SCOPE
+WS_YAML = "workspace.yaml"
+DATA_SCOPE = ("books/", "feedback/", "review/", "config/", "corpus/", "output/glyph_store/")  # 同 workcopy.SCOPE（不 import：d1conn 要用本模块）
 #: 单文件上限：GitHub 100MB 硬限，留余量；超了要拆分片
 MAX_FILE_BYTES = 90 * 1024 * 1024
 _STORAGE_RE = re.compile(r"^storage:\s*git\b", re.M)
@@ -182,3 +182,78 @@ def migrate_from_data_dir(ws_dir: Path, data_dir: Path, *, exclude: tuple[str, .
     text = y.read_text(encoding="utf-8")
     y.write_text(text.rstrip("\n") + "\nstorage: git   # 书仓为真源（12-31）；去掉这行回 D1 模式\n", encoding="utf-8")
     return {"mode": "git", "files": n, "bytes": size}
+
+
+# ---- git 模式下的读口：身份账（uid_ledger）、整文件登记（source_files）读书仓文件，不连 D1 ----
+_ID_RE = re.compile(r"^id:\s*['\"]?([A-Za-z0-9._-]+)", re.M)
+_LOCAL_TABLES = {"uid_ledger", "source_files"}
+_MEM: dict = {}
+
+
+def _repo_and_ws() -> tuple[Path, str] | None:
+    w = os.environ.get("GUJI_WORKSPACE")
+    if not w or not is_git_mode(w):
+        return None
+    try:
+        m = _ID_RE.search((Path(w) / WS_YAML).read_text(encoding="utf-8"))
+    except OSError:
+        return None
+    return (Path(w), m.group(1)) if m else None
+
+
+def _load_mem(repo: Path, ws: str):
+    """把 feedback/uid/*.jsonl 装进内存 SQLite（uid_ledger、source_files 两张表，列同 D1）；文件没变就复用。"""
+    import hashlib
+    import json
+    import sqlite3
+    d = repo / "feedback" / "uid"
+    files = sorted(d.glob("*.jsonl")) if d.is_dir() else []
+    key = (str(repo), tuple((f.name, f.stat().st_mtime_ns, f.stat().st_size) for f in files))
+    hit = _MEM.get("k")
+    if hit and hit[0] == key:
+        return hit[1]
+    db = sqlite3.connect(":memory:")
+    db.execute("CREATE TABLE uid_ledger (ws TEXT, src_path TEXT, id TEXT, src_line INT, book TEXT, ts TEXT, raw TEXT,"
+               " rev INT, row_sha TEXT, ingested_at TEXT, page INT, cells_sha TEXT, PRIMARY KEY (src_path, id))")
+    db.execute("CREATE TABLE source_files (ws TEXT, src_path TEXT, tbl TEXT, sha256 TEXT, bytes INT, n_lines INT, final_newline INT,"
+               " PRIMARY KEY (ws, src_path))")
+    for f in files:
+        rel = f"feedback/uid/{f.name}"
+        data = f.read_bytes()
+        lines = data.decode("utf-8").split("\n")
+        if lines and lines[-1] == "":
+            lines.pop()
+        rows = []
+        for i, raw in enumerate(lines, 1):
+            if not raw.strip():
+                continue
+            try:
+                j = json.loads(raw)
+            except ValueError:
+                continue
+            if not isinstance(j, dict):
+                continue
+            rows.append((ws, rel, j.get("id"), i, j.get("book") or f.stem, j.get("ts"), raw, 0,
+                         hashlib.sha256(raw.encode()).hexdigest(), None, j.get("page"), j.get("cells_sha")))
+        db.executemany("INSERT OR REPLACE INTO uid_ledger VALUES (?,?,?,?,?,?,?,?,?,?,?,?)", rows)
+        db.execute("INSERT OR REPLACE INTO source_files VALUES (?,?,?,?,?,?,?)",
+                   (ws, rel, "uid_ledger", hashlib.sha256(data).hexdigest(), len(data), len(lines), int(data.endswith(b"\n"))))
+    _MEM["k"] = (key, db)
+    return db
+
+
+def local_read(sql: str, params) -> tuple[list, list] | None:
+    """git 模式的书：只碰 uid_ledger／source_files 且第一个参数是本书工作区号的读语句，改读书仓文件。
+    不是这类语句返回 None，调用方照旧连 D1。"""
+    if "uid_ledger" not in sql and "feedback/uid" not in sql:
+        return None
+    rw = _repo_and_ws()
+    if rw is None or not params or params[0] != rw[1]:
+        return None
+    tables = {t.lower() for t in re.findall(r"\b(?:from|join)\s+([A-Za-z_]\w*)", sql, re.I)}
+    if not tables or not tables <= _LOCAL_TABLES or re.match(r"\s*(insert|update|delete|replace)\b", sql, re.I):
+        return None
+    db = _load_mem(*rw)
+    cur = db.execute(sql, list(params))
+    cols = [c[0] for c in cur.description] if cur.description else []
+    return cols, [tuple(r) for r in cur.fetchall()]

@@ -98,3 +98,28 @@ def test_migrate_unignores_glyph_store_and_push_skips_ignored(tmp_path):
     (ws / "output/other/x").write_text("x")
     r = subprocess.run(["git", "-C", str(ws), "check-ignore", "-q", "output/other/x"])
     assert r.returncode == 0
+
+
+def test_local_read_uid_ledger(tmp_path, monkeypatch):
+    import json
+    ws = tmp_path / "ws"
+    (ws / "feedback/uid").mkdir(parents=True)
+    (ws / "workspace.yaml").write_text("id: wsx\nstorage: git\n")
+    rows = [{"id": "a", "kind": "uid_ledger", "page": 1, "cells_sha": "s1", "ts": "t1"},
+            {"id": "b", "kind": "uid_ledger", "page": 2, "cells_sha": "s2", "ts": "t2"}]
+    (ws / "feedback/uid/01.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+    monkeypatch.setenv("GUJI_WORKSPACE", str(ws))
+    cols, got = gitmode.local_read("SELECT raw FROM uid_ledger WHERE ws = ? AND src_path = ? ORDER BY src_line", ["wsx", "feedback/uid/01.jsonl"])
+    assert [json.loads(r[0])["id"] for r in got] == ["a", "b"]
+    _, n = gitmode.local_read("SELECT src_path FROM source_files WHERE ws = ? AND src_path LIKE 'feedback/uid/%'", ["wsx"])
+    assert n == [("feedback/uid/01.jsonl",)]
+    _, m = gitmode.local_read("SELECT max(ts) FROM uid_ledger WHERE ws = ? GROUP BY book", ["wsx"])
+    assert m == [("t2",)]
+    # 别的工作区、或连了别的表：不拦，交给 D1
+    assert gitmode.local_read("SELECT raw FROM uid_ledger WHERE ws = ?", ["other"]) is None
+    assert gitmode.local_read("SELECT 1 FROM uid_ledger u JOIN workspaces w ON 1 WHERE u.ws = ?", ["wsx"]) is None
+
+
+def test_scope_same_as_workcopy():
+    from guji_manager.datastore import workcopy
+    assert tuple(gitmode.DATA_SCOPE) == tuple(workcopy.SCOPE)
