@@ -1051,3 +1051,11 @@ def test_pending_reasons_v2():
     assert set(_cls(pg)) == {R.REF_HINT_OCR_AGREE, R.NO_REF_HIGH_OCR}
 
 
+
+
+def test_seal_page_machine_seg_flags_go_to_human_not_seg_defect():
+    seal = Cell(id="v:2:1:1", char="甲", ref="甲", doubts=["seg_defect"], evidence={"decision_trace": {"reason": "hold:seal_channel_guard"}})
+    same_page = Cell(id="v:2:3:4", char="乙", ref="乙", doubts=["seg_defect"])
+    other_page = Cell(id="v:5:3:4", char="乙", ref="乙", doubts=["seg_defect"])
+    by_hand = Cell(id="v:2:4:4", char="乙", ref="乙", cls="seg_defect")
+    assert _cls([seal, same_page, other_page, by_hand]) == [R.HOLD_SEAL_GUARD, R.HOLD_SEAL_GUARD, R.SEG_DEFECT, R.SEG_DEFECT]
