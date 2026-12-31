@@ -4,6 +4,15 @@
 
 ## [Unreleased]
 
+## [0.8.224] - 2026-12-30
+
+> 发版说明：中心库 changes 已按工作区分表，重跑单准备段增量拉库（`changes_since`）、借字形库／底库清单等 11 处要走分表读（#2565、#2566），否则 0.8.221–0.8.223 的执行机准备段拉库回 426；执行机和云端会话请升到本版。含 dev 上 uid align-page 两处放宽（框尺寸变了照配）与表格包放行收紧。
+
+- 表格包（`table_pack`）只放行人裁钉住的、和两路认字一致且分差 ≥ 0.4 的字，其余写成待审格（`pending_reason: table_unreviewed`）；CLI 加 `--release-gap`、`--no-release`。配合 cv 表格格人裁钉。
+- uid align-page：字相同、格序配上、书文框中心落在新框内但框尺寸变了（IoU<0.5）算配上（汉书 05 页 2 题列首末格；三史统一线 12-29）。
+- uid align-page：新框整个落在旧框内（交集/小框≥0.8）且字相同、格序配上也算配上（汉书 21 页 59 尾格）。
+- PATCH（12-30，CV0，Ops 报障）：changes 分表后，借字形库／底库清单（`readonly_copy`、`refresh_corpus_base`）、拉库判「库有没有新写入」等 11 处还经 cv 自带客户端直问 `/v1/tables/changes`，cv 不带 `x-guji-client` 头，Worker 回 426，重跑单 prep 的 db-pull 全挂。改走 `workcopy.changes_since`：分表后经 `per_ws_source`（带头；基线早于切换点当有改动、整拉）。已钉的旧 cv 不用动，换 manager 即可。
+
 ## [0.8.223] - 2026-12-30
 
 > 发版说明：纯文档与 Wiki 切换收尾（补齐 Wiki 首页、侧栏、五步总览、迭代流程、人审页模板、收轮检查单、原图与书影及 `doc/README.md` 的 2e→3d 全量切换，并把 `wiki/文意与知识/出v0.1.md` 更名为 `3d-出v0.1.md` 消除 GitHub Wiki 重名冲突，合并进 `main` 触发 `wiki-sync` 更新线上 Wiki）。无代码改动，从 v0.8.222 切出。
