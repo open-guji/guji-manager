@@ -1,6 +1,6 @@
-"""4e 质量控制出口门禁与 SCADA/TVQ 指标键定义。
+"""4f 质量控制出口门禁与 SCADA/TVQ 指标键定义。
 
-统一前缀：`BOOK.<book_id>.ALL.QC4E.<KEY>`
+统一前缀：`BOOK.<book_id>.ALL.QC4F.<KEY>`
 """
 
 from __future__ import annotations
@@ -54,7 +54,7 @@ def evaluate_gates(
     *,
     gates: dict[str, dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
-    """按扁平化的 4e 指标字典评估出口门禁。
+    """按扁平化的 4f 指标字典评估出口门禁。
 
     返回 `{"overall": "PASS"|"WARN"|"FAIL", "gates": [...], "fail_keys": [...], "warn_keys": [...]}`。
     """

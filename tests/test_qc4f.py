@@ -1,26 +1,26 @@
-"""`guji_manager.qc4e` 纯逻辑单元测试（零外部依赖，兼容 unittest / pytest）。"""
+"""`guji_manager.qc4f` 纯逻辑单元测试（零外部依赖，兼容 unittest / pytest）。"""
 
 from __future__ import annotations
 
 import json
 import unittest
 
-from guji_manager.qc4e.d1 import _assert_read_only_sql
-from guji_manager.qc4e.gates import evaluate_gates, flatten_metrics_for_gates
-from guji_manager.qc4e.glyph_u_audit import (
+from guji_manager.qc4f.d1 import _assert_read_only_sql
+from guji_manager.qc4f.gates import evaluate_gates, flatten_metrics_for_gates
+from guji_manager.qc4f.glyph_u_audit import (
     audit_glyph_instances,
     extract_u_from_raw,
     parse_vol_from_instance_id,
 )
-from guji_manager.qc4e.glyph_visual_audit import (
+from guji_manager.qc4f.glyph_visual_audit import (
     blob_url_for_sha,
     classify_char_group,
     compute_loo_cosines,
     summarize_visual_clusters,
 )
-from guji_manager.qc4e.index_meta_audit import audit_index_meta, is_v1_or_higher
-from guji_manager.qc4e.ref_diff_audit import classify_ref_candidates, diff_volume_streams
-from guji_manager.qc4e.seg_defect_audit import audit_seg_defect_rows, check_bbox_flags
+from guji_manager.qc4f.index_meta_audit import audit_index_meta, is_v1_or_higher
+from guji_manager.qc4f.ref_diff_audit import classify_ref_candidates, diff_volume_streams
+from guji_manager.qc4f.seg_defect_audit import audit_seg_defect_rows, check_bbox_flags
 
 
 class TestQc4eSegDefect(unittest.TestCase):

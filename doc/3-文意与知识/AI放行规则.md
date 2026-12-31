@@ -213,7 +213,7 @@ AI 判无字（两次独立判断一致、ai_notes 已写）直接写 `kind=conf
 **高置信附加条件的验证状态**：Sheldon 要求用金标回放定（≥30 格 0 错）。目前找不到 ≥30 格无参校段的人裁金标（脉经 R04 无人裁、全唐文 ref_gap 金标有参校本），无法回放，所以先取**保守值（E1′ 或 E2 二选一）**。攒到 ≥30 格无参校段人裁后，用 release_bench 回放：若「高置信、无 E1′／E2」也 0 错，可放宽为高置信即放。
 
 ## 重放吃新裁定必须 force（12-22，CV2 查实）
-新写的 AI／人裁定要进新包，重放 `char_decide` 必须 `--force`（任务单 `"force": true`）；裁定不进指纹，不带 force 会四步「新鲜，跳过」空跑。落字前看日志无「跳过」并抽核包里的字真的变了。包里 provenance=human 只表示这格有钉字，**不等于人裁**，判人裁看事件 level。详见 guji-agent `4-反馈迭代/特殊情况/重放char_decide吃新裁定必须force.md`。
+新写的 AI／人裁定要进新包，重放 `char_decide` 必须 `--force`（任务单 `"force": true`）；裁定不进指纹，不带 force 会四步「新鲜，跳过」空跑。落字前看日志无「跳过」并抽核包里的字真的变了。包里 provenance=human 只表示这格有钉字，**不等于人裁**，判人裁看事件 level。详见 guji-agent `4-迭代/特殊情况/重放char_decide吃新裁定必须force.md`。
 
 ## 放行写入一致闸（ILK-14，GM3 12-22）
 `guji_manager/release_write_guard.py`：AI 放行事件**写入那一刻**的最后一道核。事件级：①放行字在本格候选（cand／machine／ref）内；②事件 u 与格号在册账里的 u 一致；③写出的字已按本书码位表归一（`codepoint_canon.canon_release`，读表失败由 `load_norm_strict` 抛错中止）；④硬拦复核（`majority.final_hold`：刻形字对、异体形、看图相反、`IMAGE_ONLY_PAIRS`）。批级：同 (册,u) 不同字、同格号多个 u、同格号重复 → 整批不写（`BatchInconsistent`）。不过的事件不写，打印原因。复用 `hold_reason`／`IMAGE_ONLY_PAIRS`／`canon_release`，不另写一套。

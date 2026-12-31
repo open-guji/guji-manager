@@ -1,6 +1,6 @@
 """`guji text launch prepare <册> --label <main 包> -w <工作区> …`：2d 判停（`--gate-only`）与 3d 新书首发 prepare 段（无外部写，可交任务库 command 单并行）。
 
-= 原 tools/开书/出v01.py：判停 → 交接单 → 第五步产物 → 导出 → 3b/3c 标点专名校验并随文本落 book-text 本地加章 → local_check。
+流程：判停 → 交接单 → 第五步产物 → 导出 → 3b/3c 标点专名校验并随文本落 book-text 本地加章 → local_check。
 其余参数原样交给 v01.main（--book-text --title --juan --punct --entity --staging --skip-punct-entity --gate-only --force --promote --chapter --no-fetch）。
 设计：ai-team domain/GM/GM4/新书首发一条命令-设计-2026-11-28.md；2026-12-30 从 2e 整体挪到 3d。
 """

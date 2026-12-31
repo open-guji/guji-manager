@@ -1,4 +1,4 @@
-"""4e-1：D1 `seg_defect` + 已选字 与 `book-text` 坐标框畸变对账。
+"""4f-1：D1 `seg_defect` + 已选字 与 `book-text` 坐标框畸变对账。
 
 检查两类高风险问题：
 1. 用户已标切分有问题（`kind='seg_defect'`），但仍看得出字并选了字（`value != ''`）；
@@ -207,7 +207,7 @@ def audit_seg_defect_rows(
         )
 
     metrics = {
-        "step": "4e-seg-defect",
+        "step": "4f-seg-defect",
         "dedup_cells": len(rows),
         "with_u": with_u,
         "no_u": no_u,

@@ -1,4 +1,4 @@
-"""tools/开书/出v01.py 的章号推法（SJ 11-19：册号 01 被直接当章号）。"""
+"""launch.v01 的章号推法（SJ 11-19：册号 01 被直接当章号）。"""
 import importlib.util
 from pathlib import Path
 

@@ -3,7 +3,7 @@
 重要安全边界（2026-12-28 殿本事故复盘）：
 - 本模块**严禁提供任何写库能力**。绕过正常推库流程直连 `/v1/sql` 写 `verdicts` 或
   `glyph_instances`，不会更新文件校验值与收尾元数据，会导致执行机拉库校验失败、整部书派单暂停。
-- `qc4e` 所有检查均严格只读；需要改库的候选（如 `raw.u` 回填或 `manual-cells` 钉子）
+- `qc4f` 所有检查均严格只读；需要改库的候选（如 `raw.u` 回填或 `manual-cells` 钉子）
   只导出 JSON/TSV 计划文件，必须交由官方推库/导入命令写入并完成校验值更新与收尾。
 """
 
@@ -31,7 +31,7 @@ def _read_token() -> str:
 def _assert_read_only_sql(sql: str) -> None:
     stripped = sql.lstrip().upper()
     if not (stripped.startswith("SELECT ") or stripped.startswith("WITH ")):
-        raise ValueError("qc4e D1 客户端严格只读：仅允许 SELECT / WITH 查询")
+        raise ValueError("qc4f D1 客户端严格只读：仅允许 SELECT / WITH 查询")
 
 
 def query_sql(
@@ -51,8 +51,8 @@ def query_sql(
     headers = {
         "Authorization": f"Bearer {_read_token()}",
         "Content-Type": "application/json",
-        "x-guji-src": f"qc4e/{src}",
-        "User-Agent": "guji-manager-qc4e/0.1",
+        "x-guji-src": f"qc4f/{src}",
+        "User-Agent": "guji-manager-qc4f/0.1",
     }
     last_err: Exception | None = None
     for attempt in range(retries):
