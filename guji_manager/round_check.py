@@ -913,8 +913,8 @@ def run(book: str, *, ws: str, out: Path, pack: str, main: str = "main", ledger:
                  and not s.get("unchanged")   # 候选与 main 一字不差＝空跑换名，不许标 main
                  and not (s.get("page_leak") or {}).get("block")   # 整页漏切不许标 main
                  and not _col_leak_blocks(s.get("page_leak"), s.get("book")))     # 有墨 0 格列：阈值表 uncovered.mode＝block 才挡（缺省只报警）
-    # 2e 判停：4a 三数非 0 不算过（单独一项，不改 pass＝能不能标 main）
-    s["pass_2e"] = bool(s["pass"] and (s.get("exit_4a") or {}).get("pass"))
+    # 2d 判停：4a 三数非 0 不算过（单独一项，不改 pass＝能不能标 main）
+    s["pass_2d"] = bool(s["pass"] and (s.get("exit_4a") or {}).get("pass"))
     s["secs"] = round(time.time() - t0, 1)
     if not keep_packs:
         for d in (pm_dir, pc_dir):
@@ -987,7 +987,7 @@ def verdict_line(s: dict) -> str:
             + (f"｜库自检{'没做过' if st == 'none' else '早于最近入库（库已变）'}，出人审页前先跑 guji glyph-db selfcheck"
                if (st := (s.get("glyph_selfcheck") or {}).get("state")) in ("none", "stale") else "")
             + (f"｜改字可疑 {s['admit_changed']['suspect']}" if (s.get("admit_changed") or {}).get("suspect") else "")
-            + ((f"｜4a 未完：C01 {x['c01']}、unknown {x['unknown']}、无落点 {x['no_landing']}（2e 不算过）")
+            + ((f"｜4a 未完：C01 {x['c01']}、unknown {x['unknown']}、无落点 {x['no_landing']}（2d 不算过）")
                if (x := s.get("exit_4a")) and not x["pass"] else "")
             + ((f"｜待审单落后：线上基于 {ls['landed']}，现 main {ls['main']}，补跑出包后要重新 land")
                if (ls := s.get("land_stale")) else ""))
@@ -996,7 +996,7 @@ def verdict_line(s: dict) -> str:
 # ── 收一批：把任务库里多条 roundcheck 单的结果合成一份 ──
 SUMMARY_COLS = ["册", "任务", "状态", "候选包", "main", "结论", "gate", "回退列", "新页级错", "已知未清", "未挂台账",
                 "premain命中", "premain列", "全册格", "待审", *LAYERS, "main待审", "放行字变", "admit→review", "review→admit",
-                "人裁翻转", "人裁掉格", "空跑", "改字可疑", "中心库rev", "字形库指纹", "正文格", "正文待审", "C01", "unknown", "无落点", "2e", "待审单落后"]
+                "人裁翻转", "人裁掉格", "空跑", "改字可疑", "中心库rev", "字形库指纹", "正文格", "正文待审", "C01", "unknown", "无落点", "2d", "待审单落后"]
 
 
 def summary_row(job: dict, s: dict | None) -> dict:
@@ -1016,7 +1016,7 @@ def summary_row(job: dict, s: dict | None) -> dict:
                 "中心库rev": s.get("central_rev"), "字形库指纹": (s.get("glyph_lib") or {}).get("sha")})
     if (x := s.get("exit_4a")):
         row.update({"C01": x["c01"], "unknown": x["unknown"], "无落点": x["no_landing"],
-                    "2e": "过" if s.get("pass_2e") else "不过"})
+                    "2d": "过" if s.get("pass_2d") else "不过"})
     if (ls := s.get("land_stale")):
         row["待审单落后"] = f"{ls['landed']}→{ls['main']}"
     if (pb := s.get("pending_body")) and "cells" in pb:      # 跑了 --body 才有；没跑留空

@@ -1,4 +1,4 @@
-"""4e-4（4d）：独立参校本（如 `wyg-cd` / Wikisource）逐卷对齐，专查 `□` 缺字恢复与罕见孤立替换。"""
+"""4f-4（4d）：独立参校本（如 `wyg-cd` / Wikisource）逐卷对齐，专查 `□` 缺字恢复与罕见孤立替换。"""
 
 from __future__ import annotations
 
