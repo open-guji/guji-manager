@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -522,7 +523,7 @@ def test_v01_gate_only_no_book_text_and_cli_launch_exit_code(tmp_path: Path, mon
     assert called["bua"] == 0
 
     # 2) cli_launch.cmd_launch 必须通过 SystemExit(2) 透传退出码，不能被 cli_v2 吞成 0
-    ns = argparse.Namespace(book="01", rest=["-w", str(ws), "--label", "p2d", "--gate-only", "--no-fetch"])
+    ns = argparse.Namespace(vol="01", workspace=None, rest=["-w", str(ws), "--label", "p2d", "--gate-only", "--no-fetch"])
     with pytest.raises(SystemExit) as e:
         cli_launch.cmd_launch(ns)
     assert e.value.code == 2
@@ -937,3 +938,28 @@ def test_prelaunch_offline_finish_respects_local_human_ruling(tmp_path: Path, mo
     assert ai_evs == []
 
 
+
+
+def test_cli_launch_takes_workspace_after_the_book(tmp_path: Path, monkeypatch):
+    """文档写法 `text launch prepare <册> -w <工作区> …` 要能过总解析器（12-31：cv 的 -w 包装让它一律报缺 -w）。"""
+    from guji_manager import cli_launch
+    from open_guji_cv import cli_v2
+
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    seen: list[list[str]] = []
+    monkeypatch.setattr(V, "main", lambda argv: seen.append(argv) or 0)
+    monkeypatch.delenv("GUJI_WORKSPACE", raising=False)
+    monkeypatch.setenv("GUJI_PRODUCTS_DIR", str(tmp_path / "prods"))
+    root = argparse.ArgumentParser(prog="guji")
+    sub = root.add_subparsers(dest="command")
+    cli_v2.register_subcommands(sub)
+    if "launch" not in sub.choices:
+        cli_launch.add_parser(sub)
+    for argv in (["launch", "prepare", "01", "-w", str(ws), "--label", "p", "--gate-only"],
+                 ["launch", "-w", str(ws), "prepare", "01", "--label", "p", "--gate-only"]):
+        seen.clear()
+        monkeypatch.delenv("GUJI_WORKSPACE", raising=False)
+        cli_launch.cmd_launch(root.parse_args(argv))
+        assert seen and seen[0][:2] == ["--book", "01"] and str(ws) in seen[0]
+        assert os.environ["GUJI_WORKSPACE"] == str(ws.resolve())

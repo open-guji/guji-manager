@@ -15,7 +15,10 @@ from pathlib import Path
 def add_parser(sub: argparse._SubParsersAction) -> None:
     p = sub.add_parser("launch", help="2d 判停（--gate-only）与 3d 新书首发：prepare 段（出 v0.1、连同标点专名落 book-text 本地加章）")
     p.add_argument("action", choices=["prepare"])
-    p.add_argument("book", help="册名")
+    # 位置参数的 dest 故意不叫 book：叫 book 时 cv 的 install_workspace_option 会在本层再要一个必填 -w，
+    # 而写在册名后面的 -w 已被 rest（REMAINDER）收走，文档写法 `prepare <册> -w <工作区>` 一律报缺 -w（12-31 实跑汉书发现）
+    p.add_argument("vol", metavar="book", help="册名")
+    p.add_argument("-w", "--workspace", default=None, help="工作区（也可写在册名后面）；缺省取 GUJI_WORKSPACE")
     p.add_argument("rest", nargs=argparse.REMAINDER, help="其余参数交 出v0.1（-w、--label、--book-text、--title、--punct、--entity、--skip-punct-entity …）")
 
 
@@ -119,18 +122,20 @@ def cmd_launch(a) -> int:
     for i, x in enumerate(rest):
         if x in ("-w", "--workspace") and i + 1 < len(rest):
             ws = rest[i + 1]
-    ws = ws or os.environ.get("GUJI_WORKSPACE")
+    ws = ws or getattr(a, "workspace", None) or os.environ.get("GUJI_WORKSPACE")
     if not ws:
         sys.exit("✗ 要 -w <工作区> 或 GUJI_WORKSPACE")
     if "-w" not in rest and "--workspace" not in rest:
         rest += ["-w", ws]
-    landed = Path(ws) / "reports" / a.book / "_land" / "landed.json"
+    ws = str(Path(ws).expanduser().resolve())
+    os.environ["GUJI_WORKSPACE"] = ws          # 以本次给的为准，别让上一本书留下的环境变量顶掉
+    landed = Path(ws) / "reports" / a.vol / "_land" / "landed.json"
     if landed.exists():
-        why = archive_stale_landed(landed, ws, a.book, rest)
+        why = archive_stale_landed(landed, ws, a.vol, rest)
         if why is not None:
-            sys.exit(f"✗ {a.book} 已上过站（{landed}）：{why}；不是首发，换包走 guji land")
+            sys.exit(f"✗ {a.vol} 已上过站（{landed}）：{why}；不是首发，换包走 guji land")
     os.environ.setdefault("GUJI_PRODUCTS_DIR", str(Path(ws) / "_launch_products"))
-    rc = v01.main(["--book", a.book, *rest])
+    rc = v01.main(["--book", a.vol, *rest])
     if rc:
         sys.exit(rc)
     return 0
