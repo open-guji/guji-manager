@@ -4,6 +4,12 @@
 
 ## [Unreleased]
 
+## [0.8.226] - 2026-12-31
+
+> 发版说明：2d 出口判停闸（`guji text launch prepare --gate-only`）多查两项，缺切分硬闸证据或没挂按对分类器的册会退出码 2；要先补证据，或带理由越过。执行机收单、land-web 行为没有变化。
+
+- PATCH（12-31，GM）：2d 出口判停闸（`guji text launch prepare --gate-only`）另查两项，缺了退出码 2：本册切分硬闸证据通过且量的是本次的包；生效配置挂了按对分类器。越过给 `--allow-no-hardgate`／`--allow-no-pair 理由`。3d 出 v0.1（不带 `--gate-only`）不变。
+
 ## [0.8.225] - 2026-12-31
 
 - PATCH（12-31，Admin）：整本归档的导出与恢复：`guji db archive-book <目录> --ws <工作区>`（按表导出 jsonl.gz＋manifest，读回核对，不删库）、`guji db restore-book <目录>`（先核归档自身，再灌回并按行数、行哈希核对）；`datastore/book_archive.py`（含按书号的读者回帖表、`delete_book` 默认留读者反馈，仅本机节点用）。说明见 `doc/数据库/整本归档.md`。
