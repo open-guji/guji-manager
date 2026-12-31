@@ -1,0 +1,77 @@
+"""整本归档（12-30）：导出→读回核对→删→恢复，行数与哈希一致；归档被改坏要拒恢复；两本书互不牵连。"""
+import sqlite3
+from pathlib import Path
+
+import pytest
+
+from guji_manager.datastore import book_archive as ba
+
+SCHEMA = Path(ba.__file__).parent / "schema_d1.sql"
+
+
+def _db():
+    con = sqlite3.connect(":memory:")
+    con.executescript(SCHEMA.read_text(encoding="utf-8"))
+    for ws in ("w1", "w2"):
+        con.execute("INSERT INTO workspaces (ws, dir, src_path, raw, rev) VALUES (?,?,?,?,1)", (ws, ws, "workspace.yaml", "{}"))
+        for i in range(3):
+            con.execute("INSERT INTO pending_items (ws, src_path, src_line, item_id, book, vol, cell, state, raw, rev, at) VALUES (?,?,?,?,?,?,?,?,?,1,?)",
+                        (ws, f"feedback/lists/pending/b/01.items.jsonl", i + 1, f"pi{i}", "b", "01", f"1:2:{i}", "open", '{"u":%d}' % i, "2026-12-01T00:00:00Z"))
+        con.execute("INSERT INTO glyph_sources (ws, source_id, edition_tag, created_at, src_path, src_line, raw, rev) VALUES (?,?,?,?,?,?,?,1)", (ws, "s", "e", "t", "p", 1, "{}"))
+        con.execute("INSERT INTO glyph_instances (ws, instance_id, source_id, page, col, idx, ink_ratio, width, updated_at, src_path, src_line, raw, rev) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,1)",
+                    (ws, "g1", "s", "1", 1, 1, 0.5, 121.0, "t", "p", 1, "{}"))
+        for t, k in (("web_inbox", "reader"), ("discuss_reply", None)):
+            pass
+    con.executescript("""CREATE TABLE IF NOT EXISTS web_inbox (kind TEXT NOT NULL, key TEXT NOT NULL, book TEXT NOT NULL DEFAULT '', value TEXT NOT NULL, ts INTEGER NOT NULL, seq INTEGER NOT NULL, PRIMARY KEY (kind, key));""")
+    con.executemany("INSERT INTO web_inbox (kind, key, book, value, ts, seq) VALUES ('thread', ?, ?, '{}', 1, ?)", [("k1", "b", 1), ("k2", "b", 2), ("k3", "other", 3)])
+    con.commit()
+    return con
+
+
+def _n(con, t, ws):
+    return con.execute(f'SELECT count(*) FROM "{t}" WHERE ws=?', [ws]).fetchone()[0]
+
+
+def test_round_trip(tmp_path):
+    con, store = _db(), ba.DirStore(str(tmp_path))
+    man = ba.export_book(con, "w1", store, "a/w1", books=["b"])
+    assert man["web_inbox"]["rows"] == 2
+    assert man["pending_items"]["rows"] == 3 and man["glyph_instances"]["rows"] == 1
+    assert "pending_live" not in man and "changes" not in man
+    assert set(ba.verify_archive(store, "a/w1").values()) == {"ok"}
+    ba.delete_book(con, "w1", ["b"], keep_feedback=False)
+    assert con.execute("select count(*) from web_inbox").fetchone()[0] == 1      # 别的书的回帖不动
+    assert _n(con, "pending_items", "w1") == 0 and _n(con, "pending_live", "w1") == 0
+    assert _n(con, "pending_items", "w2") == 3 and _n(con, "pending_live", "w2") == 3   # 别的书不动
+    res = ba.restore_book(con, store, "a/w1")
+    assert set(res.values()) == {"ok"}, res
+    assert _n(con, "pending_items", "w1") == 3 and _n(con, "pending_live", "w1") == 3     # 派生表自动重建
+    assert set(ba.restore_book(con, store, "a/w1").values()) == {"ok"}                     # 可重复跑
+
+
+def test_tampered_archive_refused(tmp_path):
+    con, store = _db(), ba.DirStore(str(tmp_path))
+    ba.export_book(con, "w1", store, "a/w1")
+    p = tmp_path / "a/w1/pending_items.jsonl.gz"
+    p.write_bytes(p.read_bytes()[:-8] + b"\0" * 8)
+    assert ba.verify_archive(store, "a/w1")["pending_items"] != "ok"
+    with pytest.raises(Exception):
+        ba.restore_book(con, store, "a/w1")
+
+
+def test_keep_feedback(tmp_path):
+    """有读者意见／讨论的条目和读者回帖留下，其余删；恢复后与归档一致。"""
+    con, store = _db(), ba.DirStore(str(tmp_path))
+    td = ("INSERT INTO text_decision (ws, id, book, unit, kind, value, item, level, submitted_by, ts) VALUES ('w1',?,'b','cell','confirm','己',?,?,'t','2026-12-01T00:00:00Z')")
+    con.execute(td, ("d1", "pi0", "reader"))     # 读者票 → 留条目 pi0
+    con.execute(td, ("d2", "pi1", "human"))      # 人裁 → 删
+    con.execute(td, ("d3", None, "reader"))      # 读者票无条目 → 留
+    con.execute("UPDATE web_inbox SET key = 'tv:b:x:item~pi_0123456789ab:m' WHERE key = 'k1'")
+    con.commit()
+    ba.export_book(con, "w1", store, "a", books=["b"])
+    n = ba.delete_book(con, "w1", ["b"])
+    left = lambda t: con.execute(f"select count(*) from {t} where ws='w1'").fetchone()[0]
+    assert left("pending_items") == 1 and left("text_decision") == 2 and left("workspaces") == 1 and left("glyph_instances") == 0
+    assert con.execute("select count(*) from web_inbox where book='b'").fetchone()[0] == 2
+    assert con.execute("select count(*) from pending_live where ws='w1'").fetchone()[0] == 1
+    assert set(ba.restore_book(con, store, "a").values()) == {"ok"}
