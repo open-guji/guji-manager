@@ -183,6 +183,6 @@ if __name__ == "__main__":
     main()
 
 
-def _wc_changes_since(src, ws, rev, limit=1):
+def _wc_changes_since(src, ws, rev, limit=None):
     from guji_manager.datastore.workcopy import changes_since  # 分表兼容（见 workcopy.changes_since）
     return changes_since(src, ws, rev, limit=limit)
