@@ -60,6 +60,9 @@ jobs:
           one = os.environ.get("ONE_BOOK") or ""
           with connect() as conn:
               wss = [one] if one else sorted({r[0] for r in conn.execute("SELECT DISTINCT book FROM pending_vol_at").fetchall() if r[0]})
+              from guji_manager.datastore import archived
+              arch = archived.load(conn)
+              wss = [w for w in wss if w not in arch]
           beat("progress-sync", f"全书刷待审数（refresh-board）：{len(wss)} 个工作区")
           for ws in wss:
               beat(f"progress-sync-full:{ws}", "整册刷待审数（refresh-board，每 2 小时）")

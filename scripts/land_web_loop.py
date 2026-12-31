@@ -33,6 +33,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import vol_gate  # noqa: E402
 import settle_step  # noqa: E402
+from guji_manager.datastore import archived  # noqa: E402
 
 def cursors() -> dict[str, int]:
     """一轮唯一的游标读：中心库网站收件箱里有精校票的各书 → 最大票号（新书有票即纳入；不写死书目）。"""
@@ -123,8 +124,25 @@ def skip_vols(spec: str) -> dict[str, list[str]]:
     return out
 
 
+#: 本轮读到的整本归档登记（main 每轮现读）：归档书不落、不补落、不扫
+_ARCHIVED: dict[str, dict] = {}
+
+
+def archived_skip(book: str, state: dict) -> list[str]:
+    """归档书这轮的日志行（非空＝跳过）：跳过原因＋归档后新票数；票数比见过的少另加一行报警。"""
+    rec = _ARCHIVED.get(book)
+    if not rec:
+        return []
+    n = archived.new_tickets(rec)
+    lines = [f"{book} {archived.skip_reason(rec, n)}"]
+    alert = archived.drop_alert(state.setdefault("_archived", {}), book, n)
+    return lines + ([alert] if alert else [])
+
+
 def gate(book: str, now: dt.datetime | None = None) -> str:
     """非空＝这轮跳过这本书（写原因）。"""
+    if book in _ARCHIVED:
+        return archived.skip_reason(_ARCHIVED[book], None)
     now = now or dt.datetime.now(dt.timezone.utc)
     if book in getattr(vol_gate, "LOCKS", {vol_gate.DIAN: None}):   # 殿本、全唐文写库锁（ai-team domain/<书>/写库锁.md）
         text, err = vol_gate.fetch_lock(book)
@@ -348,9 +366,21 @@ def main(argv=None) -> int:
     rnd = 0
     while True:
         rnd += 1
+        _ARCHIVED.clear()
+        _ARCHIVED.update(archived.load())
         for b in books:
             if time.time() > end:
                 break
+            if b in _ARCHIVED:
+                _was = json.dumps(state.get("_archived"), sort_keys=True)
+                lines = archived_skip(b, state)
+                print(f"[land-web 第{rnd}轮] {lines[0]}", flush=True)
+                for ln in lines[1:]:
+                    print(ln, flush=True)
+                if json.dumps(state.get("_archived"), sort_keys=True) != _was:
+                    sp.parent.mkdir(parents=True, exist_ok=True)
+                    sp.write_text(json.dumps(state, ensure_ascii=False, indent=1), encoding="utf-8")
+                continue
             now = dt.datetime.now(dt.timezone.utc)
             stop_now = stop_rows(b)
             why = "" if b in forced else unchanged(b, cur.get(b), state, now, full_hours, skips.get(b, []), stop_now)

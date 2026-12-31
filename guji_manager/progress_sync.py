@@ -169,6 +169,12 @@ def load(conn, books: list[str] | None = None, vols_want: list[str] | None = Non
             "SELECT book_id, key, value, detail->>'verdict' FROM progress.metric "
             "WHERE vol = '' AND section = %s AND key <> 'target'", (SECTION,)).fetchall():
         rounds[(book, key)] = {"rate": rate, "verdict": verdict}
+    from .datastore import archived
+    arch = archived.load(conn)                        # 整本归档的书不对账、不补、不告警（12-30 用户定）
+    if arch:
+        vols = [v for v in vols if v["book"] not in arch]
+        lists = {k: v for k, v in lists.items() if k[0] not in arch}
+        rounds = {k: v for k, v in rounds.items() if k[0] not in arch}
     if books:
         vols = [v for v in vols if v["book"] in books]
     if vols_want:

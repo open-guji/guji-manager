@@ -13,6 +13,7 @@ actions/cache 单独接力，不会被大缓存挤掉）：上一轮跑通后的
 
 用法：
   python scripts/collect_gate.py fetch <书ID>     # 取本仓最近一份闸状态 artifact 解到闸目录（取不到就算没有）
+  中心库 archived_book 登记过的书（整本归档）check 一律 skip=true，--bypass（手动／全量／演练）也一样。
   python scripts/collect_gate.py check <书ID>     # 往 $GITHUB_OUTPUT 写 skip=true/false，并打印原因
   python scripts/collect_gate.py mark  <书ID> --ws-root ~/ws   # 跑通后把游标抄进闸状态
 """
@@ -90,7 +91,36 @@ def load(book: str) -> dict | None:
         return None
 
 
-def cmd_check(book: str) -> int:
+def archived_why(book: str) -> str:
+    """非空＝这本书已整本归档（中心库 archived_book 有登记），整本跳过；手动、全量、演练也跳过。"""
+    try:
+        from guji_manager.datastore import archived
+        from guji_manager.datastore.d1conn import connect
+        c = connect("main")
+        rec = archived.load(c).get(book)
+        return archived.skip_reason(rec, archived.new_tickets(rec, c)) if rec else ""
+    except (Exception, SystemExit) as e:  # noqa: BLE001 —— 读不到照跑
+        print(f"[collect-gate] 读不到归档登记（{type(e).__name__}: {str(e)[:200]}），照跑", flush=True)
+        return ""
+
+
+def _emit(lines: str) -> None:
+    out = os.environ.get("GITHUB_OUTPUT")
+    if out:
+        with open(out, "a", encoding="utf-8") as f:
+            f.write(lines)
+
+
+def cmd_check(book: str, bypass: bool = False) -> int:
+    why = archived_why(book)
+    if why:
+        print(f"[collect-gate] {book}：{why}", flush=True)
+        _emit("skip=true\n")
+        return 0
+    if bypass:
+        print("手动／全量／演练：不走票号闸", flush=True)
+        _emit("skip=false\n")
+        return 0
     hours = float(os.environ.get("COLLECT_GATE_HOURS") or 6)
     top = max_seq(book)
     why = decide(load(book), top, dt.datetime.now(dt.timezone.utc), hours)
@@ -98,12 +128,7 @@ def cmd_check(book: str) -> int:
     alarm = stale(load(book), top, dt.datetime.now(dt.timezone.utc), float(os.environ.get("COLLECT_STALE_HOURS") or 4))
     if alarm:
         print(f"::error title=收单停摆 {book}::{alarm}", flush=True)
-    out = os.environ.get("GITHUB_OUTPUT")
-    if out:
-        with open(out, "a", encoding="utf-8") as f:
-            f.write(f"skip={'true' if why else 'false'}\n")
-            if alarm:
-                f.write(f"stale=true\nstale_msg={alarm}\n")
+    _emit(f"skip={'true' if why else 'false'}\n" + (f"stale=true\nstale_msg={alarm}\n" if alarm else ""))
     return 0
 
 
@@ -160,11 +185,12 @@ def main(argv=None) -> int:
     ap.add_argument("action", choices=["fetch", "check", "mark"])
     ap.add_argument("book")
     ap.add_argument("--ws-root", default=str(Path.home() / "ws"))
+    ap.add_argument("--bypass", action="store_true", help="check：不走票号闸（手动／全量／演练）；归档书照样跳过")
     a = ap.parse_args(argv)
     if a.action == "fetch":
         return cmd_fetch(a.book)
     if a.action == "check":
-        return cmd_check(a.book)
+        return cmd_check(a.book, a.bypass)
     return cmd_mark(a.book, Path(a.ws_root).expanduser())
 
 
