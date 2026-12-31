@@ -8,6 +8,8 @@
 """
 from __future__ import annotations
 
+import sys
+
 
 def _conn(conn):
     if conn is not None:
@@ -59,3 +61,13 @@ def drop_alert(seen: dict, book: str, n: int | None) -> str:
         return f"::error title=归档书新票减少 {book}::归档后新网站票从 {top} 张变成 {n} 张（归档书的票不该被删，查是谁删的）"
     seen[book] = n
     return ""
+
+
+def keep_live(books: list[str], conn=None) -> list[str]:
+    """书目里去掉整本归档的（给按书跑的核对、监控脚本用），去掉的打一行。"""
+    arch = load(conn)
+    gone = [b for b in books if b in arch]
+    if gone:
+        print(f"[archived] 已归档，跳过：{' '.join(gone)}", file=sys.stderr, flush=True)
+    return [b for b in books if b not in arch]
+

@@ -365,7 +365,8 @@ def main(argv=None) -> int:
     db = _d1()
     work = Path(tempfile.mkdtemp(prefix="ruling_unlanded_"))
     failed = 0
-    for ws in a.ws:
+    from ..datastore import archived
+    for ws in archived.keep_live(a.ws):
         try:
             rows = check_ws(db, ws, work, a.branch, since)
         except Exception as e:  # noqa: BLE001 —— 一部书读不到不挡别的书，指标记 MISSING
