@@ -168,6 +168,7 @@ class Cell:
 @dataclass
 class Context:
     """整册（或整单）层面的事实。"""
+    seal_pages: set = field(default_factory=set)       # 有 hold:seal_channel_guard 格的页
     page_noref: Counter = field(default_factory=Counter)
     page_weak: Counter = field(default_factory=Counter)
     col_noref: Counter = field(default_factory=Counter)
@@ -227,6 +228,7 @@ def build_context(cells: list[Cell], lib_n=None, are_variants=None, lib_split=No
     ctx = Context(ws=ws, lib_n=lib_n, are_variants=are_variants, lib_split=lib_split, glyph_pending=frozenset(glyph_pending),
                   edge_tier=edge_tier, lib_own=lib_own, same_writing=same_writing, gap_chars=dict(gap_chars or {}))
     ctx.cells_by_id = {c.id: c for c in cells}
+    ctx.seal_pages = {_page(c.id) for c in cells if c.dt_reason == "hold:seal_channel_guard"}
     for c in cells:
         if c.has_ref and c.char != c.ref:
             ctx.col_diff.setdefault(_col(c.id), set()).add(_row(c.id))
@@ -632,6 +634,18 @@ def gap_of(c: Cell, x: Context) -> str:
     return ""
 
 
+def _machine_seg(c: Cell) -> bool:
+    """机器判出的切坏（不含人裁来源的 cls／自检单）；切分线核过的格不算。"""
+    return not c.evict_verified and not c.seg_verified and bool(
+        (bool(c.codes & {"seg_defect"}) and not c.strong_agree) or JIAZHU_UNEVEN in c.codes
+        or (c.wide and not c.strong_agree and not c.top_clear)
+        or (c.frag and not c.ref and not is_symbol_cell(c)))
+
+
+def _on_seal_page(c: Cell, x: Context) -> bool:
+    return c.dt_reason == "hold:seal_channel_guard" or _page(c.id) in x.seal_pages
+
+
 RULES: dict[R, Callable[[Cell, Context], bool]] = {
     R.STAGE_MISSING: lambda c, x: bool(gap_of(c, x)),
     R.EXCL_PAGE_CHANGED: lambda c, x: "excl_page_changed" in c.codes,
@@ -642,18 +656,17 @@ RULES: dict[R, Callable[[Cell, Context], bool]] = {
     R.MANUAL_CELLS_REMAPPED: lambda c, x: PIN_REMAPPED_DOUBT in c.codes,
     # 切分线「已核」清单（seg-verified.txt）里的格：机器判出的切坏（codes 的 seg_defect、夹注不匀、宽扁、碎格）不再算；
     # 人裁来源（cls、自检单）不受影响（12-14 后汉书册08 AI 级旗列全看：看图切线在字缝上的列）。
+    # 藏书章页（本批里有守卫扣下的格的页）：机器切分标记多是章印污点引出的，不算切分缺陷，改记留人审
+    # （12-31 汉书候选包实测：出口闸拦的 1,223 格里约 1,150 格是这类；仍要人看过才放行，不会漏进正式版）。人裁来源不受影响。
     R.SEG_DEFECT: lambda c, x: c.cls == "seg_defect" or c.src == SELFCHECK_SRC
-        or (not c.evict_verified and not c.seg_verified and (
-            (bool(c.codes & {"seg_defect"}) and not c.strong_agree) or JIAZHU_UNEVEN in c.codes
-            or (c.wide and not c.strong_agree and not c.top_clear)
-            or (c.frag and not c.ref and not is_symbol_cell(c)))),
+        or (_machine_seg(c) and not _on_seal_page(c, x)),
     # X06：撤库重审闸退回的格（原挂 seg_defect 名下，12-11 拆出）；有切坏硬证据的先归 S04（上一行优先级更小）
     R.TABLE_UNREVIEWED: lambda c, x: c.table_cell,
     R.EVICT_RECHECK: lambda c, x: EVICT_REVIEW in c.codes and not c.evict_verified,
     R.SYMBOL_CELL: lambda c, x: is_symbol_cell(c),
     R.OCCLUDED_WITH_REF: lambda c, x: _occluded(c) and c.has_ref and not _occluded_hard_ref(c),
     R.OCCLUDED_NO_REF: lambda c, x: _occluded(c) and not _occluded_hard_ref(c),
-    R.HOLD_SEAL_GUARD: lambda c, x: c.dt_reason == "hold:seal_channel_guard",
+    R.HOLD_SEAL_GUARD: lambda c, x: c.dt_reason == "hold:seal_channel_guard" or (_machine_seg(c) and _on_seal_page(c, x)),
     R.SEG_PAGE_UNALIGNED: lambda c, x: c.page_kind is None and not c.ref_by_design and not c.gap_fill and not c.evict_verified and not (c.recheck and not c.char and not c.cands and not c.doubts) and not _ref_hint_ocr_agree(c) and not _no_ref_high_ocr(c) and (
         (not c.has_ref and not ref_missing(c.ref) and x.page_noref[_page(c.id)] >= PAGE_MIN)
         or (c.has_ref and c.char != c.ref and not c.group and (c.col_agree is None or c.col_agree < COL_AGREE_MAX)
@@ -997,7 +1010,7 @@ def classify(c: Cell, ctx: Context) -> R:
                 r = R.LIB_UNRECOGNIZED
         if r is R.LIB_UNRECOGNIZED and lib_unrecognized_kind(c, ctx) == "human_unbound":
             return R.RULING_CONFLICT
-        if r is R.LIB_UNRECOGNIZED and c.bleed and lib_unrecognized_kind(c, ctx) == "lib_diff":
+        if r is R.LIB_UNRECOGNIZED and c.bleed and lib_unrecognized_kind(c, ctx) == "lib_diff" and not _on_seal_page(c, ctx):
             return R.SEG_DEFECT                               # 印糊整字里带 boundary_ink 旗的是溢墨切坏，归切分 S04（A22 判据，A24 11-08）
         return r
     return R.UNKNOWN
