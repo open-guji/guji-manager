@@ -193,3 +193,35 @@ def test_tail_overrun_speck_page_demoted_not_dropped():
     ink[360:400, 130:170] = True
     sp = SA.scan_tail_overrun("01", 5, cols, ink, W)
     assert [h.tier for h in sp] == ["P1"] and "斑点密度" in sp[0].note
+
+
+def _final(boxes, col=1):
+    return [{"col": col, "cells": [{"slot": i + 1, "sub": None, "empty": False, "box": b} for i, b in enumerate(boxes)]}]
+
+
+def test_tail_overrun_measures_final_glyph_box():
+    boxes = [(100, 50 + i * 100, 200, 140 + i * 100) for i in range(10)]
+    ink = _ink()
+    for x0, y0, x1, y1 in boxes:
+        ink[y0 + 10:y1 - 10, 140:160] = True
+    assert SA.scan_tail_overrun_final("01", 5, _final(boxes), ink) == []
+    ink[1000:1085, 140:160] = True           # 末字（框到 y=1040）笔画伸出框下 45px＝0.5×框高 90
+    ink[1095:1110, 110:150] = True           # 框外不相连的墨（下一段版框、污渍）不算
+    hits = SA.scan_tail_overrun_final("01", 5, _final(boxes), ink)
+    assert [(h.slot, h.score) for h in hits] == [("10", 0.5)]
+
+
+def test_unboxed_char_reported_but_specks_not():
+    boxes = [(150, 250 + i * 110, 250, 350 + i * 110) for i in range(8)]
+    ink = _ink((1600, W))
+    for x0, y0, x1, y1 in boxes:
+        ink[y0 + 20:y0 + 30, x0 + 10:x1 - 10] = True
+    assert SA.scan_unboxed("01", 5, _final(boxes), ink) == []
+    for y in (140, 170, 200):                # 首字上方一个没框的抬头字（三横一竖）
+        ink[y:y + 9, 170:230] = True
+    ink[140:209, 196:205] = True
+    hits = SA.scan_unboxed("01", 5, _final(boxes), ink)
+    assert [(h.col, h.scanner, h.tier) for h in hits] == [(1, "unboxed", SA.P0)]
+    ink[0:240] = False
+    ink[140:220:6, 155:245:6] = True         # 麻点
+    assert SA.scan_unboxed("01", 5, _final(boxes), ink) == []

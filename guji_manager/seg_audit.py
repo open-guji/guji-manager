@@ -4,12 +4,17 @@
 出分档报告＋叠框图。**不硬拦**：有 P0 命中报「不建议标 main」，退出码仍 0（`--strict` 才退出 3）。
 
 扫描器（几何判据，不判字；叠框一律 W−x）：
-  tail_overrun  列首/列尾格被截字：框外紧邻连续墨 e≥0.18×格高报（P1，打旗）、≥0.4×格高 P0（要修）。（汉书 539 候选、三书约 200 列）
+  tail_overrun  列首/列尾格被截字：**按最终字框（cell_shrink）量**，框外、与框内笔画连着的墨伸出 ≥0.18×框高报 P1、≥0.4× P0。
+                12-31 在总目／汉书上校验：原来量 row_segment 行框，而送去认字的是收缩后的字块（常比行框长），总目 4,197 条 P1
+                里绝大多数字是全的。某页没有 cell_shrink 才退回行框量法（覆盖行里写明）。
+  unboxed       有字没框：列内有整字大小的墨，却没有任何最终字框盖住（漏切的抬头字、串行页、被劈开只框了半个）。P0。
+                版框条、麻点（钤印／污损）不报；藏书章大字仍会误报，须看图。
   all_cut       正文列「字被切两格／两字并一格」：疑切开、疑并格（列尾拉长不报）。P1。
   wide_col      某列宽 >1.6×本页中位列宽（两物理列并成一列，border_detect 漏竖线）。P0。
   seam          整页通栏细横线（拼缝双横线）离上/下粗框 >40px、横穿首/末行字。P1（建议 hint：seam_band_erase）。
   t3            T3 夹注/大字交界 R1：大字格里其实是并排两个小字（紧邻夹注段）。P1。
-  premain       `seg premain` 的四条绝对检查（TALL／FEWER／INK_BLANK／SHORT）。P0。
+  premain       `seg premain` 的绝对检查。INK_BLANK（判空有墨）／FEWER（格数少于整理本）记 P0；TALL／SHORT／SLIVER／PAIR 记 P1
+                （12-31 抽看：过高多是单个大字、过矮的最终字块是全的、过小在汉书上多是圆圈号）。`seg premain` 作硬闸时不变。
   cellq         cut-gate 字框质量分（cv scripts/cellq_scan.py，cellq_v1）：最大分 ≥0.99 P0、≥0.8 P1；另记 ≥0.5／≥0.8／≥0.95 格数与占比。
 
 **零命中和没扫分开写**：每册每扫描器记 ran（读了几页/共几页）或 skipped（缺原图、缺 torch／权重、没 cv 脚本…），报告里「零命中」与「没扫」是两种写法；
@@ -29,11 +34,12 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 
 P0, P1, P2 = "P0", "P1", "P2"
-SCANNERS = ("tail_overrun", "all_cut", "wide_col", "seam", "t3", "premain", "cellq")
-IMAGE_SCANNERS = ("tail_overrun", "all_cut", "seam", "t3")      # 要原图；wide_col／premain 只读产物
+SCANNERS = ("tail_overrun", "unboxed", "all_cut", "wide_col", "seam", "t3", "premain", "cellq")
+IMAGE_SCANNERS = ("tail_overrun", "unboxed", "all_cut", "seam", "t3")      # 要原图；wide_col／premain 只读产物
 TAIL_FLAG, TAIL_FIX = 0.18, 0.4        # e／格高：打旗、要修
 SPECK_DEMOTE = 0.6                     # 框外斑点密度（面积<25px 的墨点个数／千像素）≥此值：钤印／污渍斑页，P0 只降 P1，不删（GM1 12-24）
 WIDE_RATIO = 1.6
+PREMAIN_P0 = ("INK_BLANK", "FEWER")     # 其余 premain 类别在 audit 里记 P1
 CQ_P0, CQ_P1 = 0.99, 0.8
 SKIP_PAGES_LE = {"tail_overrun": 6, "all_cut": 3}   # 封面、序跋页不扫（同书仓脚本）
 
@@ -148,6 +154,160 @@ def scan_tail_overrun(vol: str, page: int, cols: list[dict], ink, W: int) -> lis
                         note += f"；框外斑点密度 {sd:.2f}≥{SPECK_DEMOTE}（疑钤印／污渍斑页）P0 降 P1，仍须看图"
                 hits.append(Hit(vol, page, c["col"], _slot(x), "tail_overrun", tier, round(e / h, 2), note))
     return hits
+
+
+def final_boxes(path: Path, W: int) -> list[dict] | None:
+    """cell_shrink 页 → [{"col", "cells": [{"slot","sub","empty","box":(x0,y0,x1,y1)}]}]（x 已翻回原图坐标）。没有这页返回 None。"""
+    if not path.is_file():
+        return None
+    cols = (json.loads(path.read_text(encoding="utf-8")).get("char_index") or {}).get("columns", [])
+    out = []
+    for c in cols:
+        cells = []
+        for y in c.get("chars", []):
+            b = y.get("bbox_page")
+            if b:
+                cells.append({"slot": y.get("slot"), "sub": y.get("sub"), "empty": y.get("cell_type") == "empty",
+                              "box": (int(round(W - b[2])), int(round(b[1])), int(round(W - b[0])), int(round(b[3])))})
+        out.append({"col": c["col"], "cells": cells})
+    return out
+
+
+def _outside_extent(ink, box, tail: bool) -> int:
+    """与框内笔画连着的墨，伸出框下（tail）／框上多少 px。版框横条、细长界栏线（一行墨不足框宽 1/10）不算。"""
+    import cv2
+    import numpy as np
+    x0, y0, x1, y1 = box
+    h = y1 - y0
+    X0, X1 = max(x0, 0), min(x1, ink.shape[1])
+    Y0, Y1 = max(y0 - h, 0), min(y1 + h, ink.shape[0])
+    roi = ink[Y0:Y1, X0:X1].astype("uint8")
+    if roi.size == 0:
+        return 0
+    for b in np.where(roi.mean(1) >= 0.6)[0]:
+        roi[max(b - 2, 0):b + 3] = 0
+    _, lab, st, _ = cv2.connectedComponentsWithStats(roi, 8)
+    keep = []
+    for i in set(np.unique(lab[y0 - Y0 + 3:y1 - Y0 - 3]).tolist()) - {0}:
+        _x, _y, cw, ch, area = st[i]
+        if area < 60 or ch > 1.6 * h or (cw <= 8 and ch > 0.6 * h) or (cw > 0.95 * (X1 - X0) and ch < 0.15 * h):
+            continue
+        keep.append(i)
+    if not keep:
+        return 0
+    per_row = np.isin(lab, keep).sum(1)          # 每行属于这些笔画的墨 px
+    thin = max(10, 0.1 * (x1 - x0))              # 细线（界栏、印章边）一行只有几 px：伸出去不算
+    edge, step = (y1, 1) if tail else (y0 - 1, -1)
+    e = gap = 0
+    for k in range(h):
+        r = edge + step * k - Y0
+        if r < 0 or r >= roi.shape[0]:
+            break
+        if per_row[r] >= thin:
+            e, gap = k + 1, 0
+        else:
+            gap += 1
+            if gap > 5:
+                break
+    return int(e)
+
+
+def scan_tail_overrun_final(vol: str, page: int, final: list[dict], ink) -> list[Hit]:
+    """列首/列尾字被截：按最终字框量（见模块头）。"""
+    hits: list[Hit] = []
+    for c in final:
+        cs = [x for x in c["cells"] if not x["empty"]]
+        if len(cs) < 8:
+            continue
+        for tag, x in (("首", min(cs, key=lambda t: t["box"][1])), ("末", max(cs, key=lambda t: t["box"][3]))):
+            x0, y0, x1, y1 = x["box"]
+            h = y1 - y0
+            if h < 20 or x1 - x0 < 20:
+                continue
+            e = _outside_extent(ink, x["box"], tag == "末")
+            if e < TAIL_FLAG * h:
+                continue
+            tier = P0 if e >= TAIL_FIX * h else P1
+            note = f"{tag}字框外连着的墨 {e}px＝{e / h:.2f}×框高 {h}（≥{TAIL_FIX}要修、≥{TAIL_FLAG}打旗）"
+            if tier == P0:
+                band = (y1, y1 + int(1.5 * h)) if tag == "末" else (y0 - int(1.5 * h), y0)
+                sd = speck_density(ink, x0, x1, *band)
+                if sd is not None and sd >= SPECK_DEMOTE:
+                    tier = P1
+                    note += f"；框外斑点密度 {sd:.2f}≥{SPECK_DEMOTE}（疑钤印／污渍斑页）P0 降 P1，仍须看图"
+            hits.append(Hit(vol, page, c["col"], _slot(x), "tail_overrun", tier, round(e / h, 2), note))
+    return hits
+
+
+def scan_unboxed(vol: str, page: int, final: list[dict], ink) -> list[Hit]:
+    """有字没框：列内整字大小、成笔画的墨没有任何字框盖住。版框条、麻点（钤印／污损）不报。"""
+    import cv2
+    import numpy as np
+    H, W = ink.shape
+    body = [x["box"] for c in final for x in c["cells"] if not x["empty"] and not x["sub"]]
+    if len(body) < 6:
+        return []
+    h = float(np.median([b[3] - b[1] for b in body]))
+    w = float(np.median([b[2] - b[0] for b in body]))
+    boxes = [x["box"] for c in final for x in c["cells"]]
+    ink8 = ink.astype("uint8")
+    free = ink8.copy()
+    for x0, y0, x1, y1 in boxes:
+        free[max(y0 - 6, 0):y1 + 7, max(x0 - 6, 0):x1 + 7] = 0
+    top, bot = min(b[1] for b in boxes), max(b[3] for b in boxes)
+    hits: list[Hit] = []
+    for c in final:
+        cs = [x["box"] for x in c["cells"] if not x["sub"]] or [x["box"] for x in c["cells"]]
+        if not cs:
+            continue
+        cx = float(np.median([(b[0] + b[2]) / 2 for b in cs]))
+        X0, X1 = int(max(cx - 0.45 * w, 0)), int(min(cx + 0.45 * w, W))
+        Y0, Y1 = int(max(top - 1.6 * h, 0)), int(min(bot + h, H))
+        roi = free[Y0:Y1, X0:X1].copy()
+        if roi.size == 0:
+            continue
+        for r in np.where(ink8[Y0:Y1, X0:X1].mean(1) >= 0.75)[0]:      # 版框条
+            roi[max(r - 3, 0):r + 4] = 0
+        n0, l0, s0, _ = cv2.connectedComponentsWithStats(roi, 8)
+        keep = np.zeros(n0, np.uint8)
+        for j in range(1, n0):                                          # 去麻点：只留笔画大小的墨块
+            _jx, _jy, jw, jh, ja = s0[j]
+            if ja >= max(150, 0.012 * w * h) and not (jw > 0.8 * (X1 - X0) and jh < 0.2 * h):
+                keep[j] = 1
+        roi = keep[l0]
+        n, lab, st, _ = cv2.connectedComponentsWithStats(cv2.dilate(roi, np.ones((9, 9), np.uint8)), 8)
+        for i in range(1, n):
+            x, y, cw, ch, _a = st[i]
+            sub = roi[y:y + ch, x:x + cw]
+            area = int(sub[lab[y:y + ch, x:x + cw] == i].sum())
+            if not (cw >= 0.5 * w and 0.3 * h <= ch <= 1.6 * h and area >= 0.09 * w * h and 0.1 <= area / (cw * ch) <= 0.7):
+                continue
+            bx0, by0, bx1, by1 = int(X0 + x), int(Y0 + y), int(X0 + x + cw), int(Y0 + y + ch)
+            if by0 < 20 or (by0 + by1) / 2 > (_frame_bottom(ink8) - 0.15 * h):
+                continue
+            win = ink8[max(by0 - int(0.6 * h), int(0.2 * h)):min(by1 + int(0.6 * h), H),
+                       max(bx0 - int(0.15 * w), 0):min(bx1 + int(0.15 * w), W)]
+            if win.size and int((cv2.connectedComponentsWithStats(win, 8)[2][1:, 4] < 60).sum()) > 18:
+                continue                                                # 周围一片麻点＝钤印／污损
+            m, _l, ss, _c = cv2.connectedComponentsWithStats(ink8[by0:by1, bx0:bx1], 8)
+            if m < 2:
+                continue
+            a = ss[1:, 4]
+            big = 1 + int(a.argmax())
+            if (a.max() / (w * h) < 0.06 or a[a >= 150].sum() / max(a.sum(), 1) < 0.8 or int((a < 60).sum()) > 25
+                    or (ss[big, 3] < 0.12 * h and ss[big, 2] > 0.7 * w)):
+                continue
+            hits.append(Hit(vol, page, c["col"], "-", "unboxed", P0, round(area / (w * h), 2),
+                            f"列内有墨没框：x {bx0}–{bx1}、y {by0}–{by1}（{ch / h:.2f}×字框高），须看图（藏书章大字会误报）"))
+    return hits
+
+
+def _frame_bottom(ink8) -> int:
+    """页下部第一条通栏粗线（下版框）的行号；没有就是页高。"""
+    import numpy as np
+    H = ink8.shape[0]
+    rows = np.where(ink8[int(H * 0.7):].mean(1) >= 0.45)[0]
+    return int(H * 0.7) + int(rows[0]) if len(rows) else H
 
 
 def scan_all_cut(vol: str, page: int, cols: list[dict], ink, W: int) -> list[Hit]:
@@ -418,7 +578,7 @@ def audit(vols: list[str], products: Path, ws: Path, *, images: Path | None = No
         n_img = {k: 0 for k in IMAGE_SCANNERS}
         n_cells = 0
         n_pages_ok = 0
-        no_img = n_nonbody = 0
+        no_img = n_nonbody = no_final = 0
         for f in files:
             pg = _page_no(f)
             cols = _load_cols(f)
@@ -442,12 +602,21 @@ def audit(vols: list[str], products: Path, ws: Path, *, images: Path | None = No
             im = Image.open(ip).convert("L")
             ink = otsu_ink(im)
             W = im.size[0]
+            final = (final_boxes(products / vol / "cell_shrink" / f.name, W) or None) if {"tail_overrun", "unboxed"} & set(need_img) else None
             for s in need_img:
                 if s in SKIP_PAGES_LE and pg <= SKIP_PAGES_LE[s]:
                     continue
                 n_img[s] += 1
-                if s == "tail_overrun":
+                if s in ("tail_overrun", "unboxed") and final is None:
+                    no_final += s == "unboxed" or "unboxed" not in need_img
+                    if s == "unboxed":
+                        n_img[s] -= 1
+                        continue
                     hits += scan_tail_overrun(vol, pg, cols, ink, W)
+                elif s == "tail_overrun":
+                    hits += scan_tail_overrun_final(vol, pg, final, ink)
+                elif s == "unboxed":
+                    hits += scan_unboxed(vol, pg, final, ink)
                 elif s == "all_cut":
                     hits += scan_all_cut(vol, pg, cols, ink, W)
                 elif s == "seam":
@@ -462,11 +631,17 @@ def audit(vols: list[str], products: Path, ws: Path, *, images: Path | None = No
                 c[s] = {"status": "skipped", "why": f"{rs_dir} 下没读到 row_segment 页", "pages": 0, "of": n_pages}
             elif s == "wide_col":
                 c[s] = {"status": "ran", "pages": n_pages_ok - n_nonbody, "of": n_pages, **({"why": f"{n_nonbody} 页无列（非正文）不扫"} if n_nonbody else {})}
+            elif n_img[s] == 0 and s == "unboxed" and no_final:
+                c[s] = {"status": "skipped", "why": f"{products}/{vol}/cell_shrink 下没读到页", "pages": 0, "of": n_pages}
             elif n_img[s] == 0:
                 c[s] = {"status": "skipped", "why": f"原图一页都没找到（{images}/{vol}/<页>.png；先 guji source pull）", "pages": 0, "of": n_pages}
             else:
-                c[s] = {"status": "ran", "pages": n_img[s], "of": n_pages,
-                        **({"why": "；".join(x for x in (f"{no_img} 页缺原图" if no_img else "", f"{n_nonbody} 页无列（非正文）不扫" if n_nonbody else "") if x)} if (no_img or n_nonbody) else {})}
+                why = [f"{no_img} 页缺原图" if no_img else "", f"{n_nonbody} 页无列（非正文）不扫" if n_nonbody else ""]
+                if no_final and s == "tail_overrun":
+                    why.append(f"{no_final} 页缺 cell_shrink，按行框量（误报多）")
+                if no_final and s == "unboxed":
+                    why.append(f"{no_final} 页缺 cell_shrink 没扫")
+                c[s] = {"status": "ran", "pages": n_img[s], "of": n_pages, **({"why": "；".join(x for x in why if x)} if any(why) else {})}
         if "premain" in scanners:
             read: dict = {}
             rows = seg_premain.run([vol], products, allow, pages, read=read)
@@ -475,7 +650,7 @@ def audit(vols: list[str], products: Path, ws: Path, *, images: Path | None = No
             else:
                 c["premain"] = {"status": "ran", "pages": read[vol][1], "of": n_pages}
                 for b, pg, col, kind, why in rows:
-                    hits.append(Hit(vol, pg, col, "-", "premain", P0, 0.0, f"{kind}：{why}"))
+                    hits.append(Hit(vol, pg, col, "-", "premain", P0 if kind in PREMAIN_P0 else P1, 0.0, f"{kind}：{why}"))
         if "cellq" in scanners:
             out = workdir / f"cellq-{vol}.tsv"
             rows, why = run_cellq(vol, ws, products, out, cv_scripts_root(cv_root), cq_pages)
