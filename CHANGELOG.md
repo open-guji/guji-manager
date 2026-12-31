@@ -4,6 +4,12 @@
 
 ## [Unreleased]
 
+## [0.8.234] - 2026-12-31
+
+> 发版说明：新增 git 模式（书仓为真源，Sheldon 12-31 定）。只对 workspace.yaml 写了 `storage: git` 的工作区生效，其余书行为不变；执行机行为不变。
+
+- PATCH（12-31）：新增 git 模式（书仓为真源）：`workspace.yaml` 有 `storage: git` 的工作区，`guji db pull/push/sync/status` 走书仓 git（推送被拒自动变基重推，单文件超 90MB 拒绝；推完自动把待审条目新行同步进 D1，也可单独 `guji db web-sync`）；`guji db to-git -w <工作区>` 把 D1 模式的书迁成 git 模式（拉全、逐文件核对字节、改 yaml，不提交不推送）；`guji db git-register` 在 D1 登记「书仓为真源」（Worker 拒写事件/整文件，需 Worker ≥0.2.10）；git 模式读 uid_ledger/source_files 的语句改读书仓文件。见 `doc/数据库/书仓为真源.md`。
+
 ## [0.8.233] - 2026-12-31
 
 > 发版说明：只改收单用的处理版本 CV_TAG（v0.12.44 → v0.12.55），从 v0.8.232 起 cherry-pick；dev 上的 git 模式（MINOR）不在本版。书文落字结果与 0.12.44 干跑无差异。
