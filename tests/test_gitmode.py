@@ -1,0 +1,81 @@
+"""git 模式（书仓为真源）：pull／push／sync／迁入。用本机裸仓当远端，不连网。"""
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from guji_manager.datastore import gitmode
+
+
+def _run(*a, cwd=None):
+    subprocess.run(a, cwd=cwd, check=True, capture_output=True, text=True)
+
+
+def _clone_pair(tmp_path):
+    bare = tmp_path / "remote.git"
+    _run("git", "init", "-q", "--bare", "-b", "main", str(bare))
+    seed = tmp_path / "seed"
+    seed.mkdir()
+    _run("git", "init", "-q", "-b", "main", cwd=seed)
+    (seed / "workspace.yaml").write_text("id: t1\nstorage: git\n", encoding="utf-8")
+    _run("git", "-c", "user.name=a", "-c", "user.email=a@b", "add", "-A", cwd=seed)
+    _run("git", "-c", "user.name=a", "-c", "user.email=a@b", "commit", "-qm", "init", cwd=seed)
+    _run("git", "remote", "add", "origin", str(bare), cwd=seed)
+    _run("git", "push", "-q", "-u", "origin", "main", cwd=seed)
+    a, b = tmp_path / "a", tmp_path / "b"
+    _run("git", "clone", "-q", str(bare), str(a))
+    _run("git", "clone", "-q", str(bare), str(b))
+    return a, b
+
+
+def test_is_git_mode(tmp_path):
+    (tmp_path / "workspace.yaml").write_text("id: x\nstorage: git   # c\n", encoding="utf-8")
+    assert gitmode.is_git_mode(tmp_path)
+    (tmp_path / "workspace.yaml").write_text("id: x\n# storage: git\n", encoding="utf-8")
+    assert not gitmode.is_git_mode(tmp_path)
+    assert not gitmode.is_git_mode(None)
+
+
+def test_push_pull_roundtrip_and_disjoint_shards(tmp_path):
+    a, b = _clone_pair(tmp_path)
+    (a / "feedback/events").mkdir(parents=True)
+    (a / "feedback/events/a-1.jsonl").write_text('{"id":1}\n')
+    r = gitmode.push(a)
+    assert r["committed"] and r["pushed"]
+    # b 同时写自己的分片，推送被拒后自动变基重推
+    (b / "feedback/events").mkdir(parents=True)
+    (b / "feedback/events/b-1.jsonl").write_text('{"id":2}\n')
+    r2 = gitmode.push(b)
+    assert r2["pushed"]
+    assert gitmode.pull(a)["pulled"]
+    assert (a / "feedback/events/b-1.jsonl").exists()
+
+
+def test_push_dry_run_and_oversize(tmp_path, monkeypatch):
+    a, _ = _clone_pair(tmp_path)
+    (a / "books").mkdir()
+    (a / "books/01.yaml").write_text("x: 1\n")
+    assert gitmode.push(a, dry_run=True)["changed_files"] == 1
+    monkeypatch.setattr(gitmode, "MAX_FILE_BYTES", 3)
+    with pytest.raises(gitmode.GitModeError, match="90MB"):
+        gitmode.push(a)
+
+
+def test_migrate_from_data_dir(tmp_path):
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    (ws / "workspace.yaml").write_text("id: t2\n")
+    (ws / ".central.json").write_text('{"ws":"t2","branch":"main"}')
+    d = tmp_path / "data"
+    (d / "feedback/uid").mkdir(parents=True)
+    (d / "feedback/uid/01.jsonl").write_text('{"u":1}\n')
+    (d / "feedback/lists/proofing").mkdir(parents=True)
+    (d / "feedback/lists/proofing/x.json").write_text("{}")
+    out = gitmode.migrate_from_data_dir(ws, d)
+    assert out["files"] == 1
+    assert (ws / "feedback/uid/01.jsonl").read_text() == '{"u":1}\n'
+    assert not (ws / "feedback/lists/proofing").exists()
+    assert not (ws / ".central.json").exists()
+    assert gitmode.is_git_mode(ws)
+    with pytest.raises(gitmode.GitModeError):
+        gitmode.migrate_from_data_dir(ws, d)

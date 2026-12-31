@@ -1,0 +1,1 @@
+- MINOR（12-31）：新增 git 模式（书仓为真源）：`workspace.yaml` 有 `storage: git` 的工作区，`guji db pull/push/sync/status` 走书仓 git（推送被拒自动变基重推，单文件超 90MB 拒绝）；`guji db to-git -w <工作区>` 把 D1 模式的书迁成 git 模式（拉全、逐文件核对字节、改 yaml，不提交不推送）。D1 里网站要读写的表不变。见 `doc/数据库/书仓为真源.md`。

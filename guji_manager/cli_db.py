@@ -480,6 +480,43 @@ def _archive_book_cmd(args) -> dict:
     return res
 
 
+def _git_mode_cmd(args, ws_dir: Path, gitmode) -> dict:
+    """git 模式（workspace.yaml 有 ``storage: git``）：pull／push／sync／status 走书仓。"""
+    try:
+        if args.action == "pull":
+            return gitmode.pull(ws_dir)
+        if args.action == "push":
+            return gitmode.push(ws_dir, dry_run=args.dry_run)
+        if args.action == "sync":
+            return gitmode.sync(ws_dir, dry_run=args.dry_run)
+        return gitmode.status(ws_dir)
+    except gitmode.GitModeError as e:
+        raise SystemExit(f"✗ {e}")
+
+
+def _to_git_cmd(args, ws_dir: Path | None) -> dict:
+    """``guji db to-git -w <工作区仓>``：D1 模式 → git 模式（拉全、核对、搬进仓、改 yaml；不提交不推送）。"""
+    if ws_dir is None:
+        raise SystemExit("db to-git 要 -w <工作区仓>")
+    from ._cv import BlobCache, WorkerSource, central_data_dir, workspace_id, workcopy_pull as pull
+    from .datastore import gitmode
+    if gitmode.is_git_mode(ws_dir):
+        raise SystemExit("✗ 已经是 git 模式")
+    if args.dry_run:
+        return {"dry_run": True, "note": "会 pull 全部数据后搬进仓、改 workspace.yaml；--dry-run 不动任何东西"}
+    ws_id = workspace_id(ws_dir)
+    src = WorkerSource(branch=args.branch)
+    res = pull(src, ws_dir, cache=BlobCache(), bucket=args.bucket, force=args.force, glyph=None,
+               exclude=("feedback/lists/proofing/",))
+    try:
+        out = gitmode.migrate_from_data_dir(ws_dir, central_data_dir(ws_id, _branch()))
+    except gitmode.GitModeError as e:
+        raise SystemExit(f"✗ {e}")
+    out["rev"] = res.get("snapshot_rev") or res.get("rev")
+    out["next"] = "git add -A && git commit && git push；之后 db pull/push 走 git"
+    return out
+
+
 def cmd_db(args) -> None:
     if args.action == "where":
         from . import dbconfig
@@ -499,6 +536,14 @@ def cmd_db(args) -> None:
     need_ws = {"pull", "push", "sync", "migrate", "import", "init"}
     if args.action in need_ws | {"diff"} and ws_dir is None:
         raise SystemExit(f"db {args.action} 要 -w <工作区>（或 GUJI_WORKSPACE）")
+    if args.action in ("pull", "push", "sync", "status") and ws_dir is not None:
+        from .datastore import gitmode
+        if gitmode.is_git_mode(ws_dir):
+            _print(_git_mode_cmd(args, ws_dir, gitmode))
+            return
+    if args.action == "to-git":
+        _print(_to_git_cmd(args, ws_dir))
+        return
     if getattr(args, "approve_voids", None):
         os.environ["GUJI_APPROVE_VOIDS"] = args.approve_voids.strip()
     if getattr(args, "allow_delete", False) and not args.dry_run and args.action in ("push", "sync"):
@@ -741,7 +786,7 @@ def history_cmd(args) -> dict:
 
 def add_parser(sub) -> None:
     p = sub.add_parser("db", help="中心库：init / migrate / pull / push / status / branch / import（GUJI-606/608）；verify 只读核对库里的文件拼不拼得回；where 看各库连到哪")
-    p.add_argument("action", choices=["status", "init", "migrate", "pull", "push", "sync", "branch", "import", "diff", "where", "history", "verify", "archive-book", "restore-book"])
+    p.add_argument("action", choices=["status", "init", "migrate", "pull", "push", "sync", "branch", "import", "diff", "where", "history", "verify", "archive-book", "restore-book", "to-git"])
     p.add_argument("args", nargs="*", help="branch 的子命令与分支名；history 的文件路径")
     p.add_argument("-w", "--workspace", default=None, help="工作区仓根（含 workspace.yaml）；不给读 GUJI_WORKSPACE")
     p.add_argument("--branch", default=None,
