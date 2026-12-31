@@ -172,7 +172,7 @@ def main(argv=None) -> None:
             ir = import_scans(conn, [sc], label=f"dangling_exemplars:{ws}@{rev}", actor="dangling_exemplars",
                               dry_run=False, source="migrate", guard=guard, allow_delete=True, only_paths={EXEMPLARS})
             rep["import"] = ir.as_dict()
-            if not src.changes_since(ws, rev, limit=1):
+            if not _wc_changes_since(src, ws, rev, limit=1):
                 raise SystemExit(f"{ws}：写完库里没有新变更，写入没生效")
     rep["applied"] = bool(args.apply and p["drop"])
     json.dump(rep, sys.stdout, ensure_ascii=False, indent=1)
@@ -181,3 +181,8 @@ def main(argv=None) -> None:
 
 if __name__ == "__main__":
     main()
+
+
+def _wc_changes_since(src, ws, rev, limit=1):
+    from guji_manager.datastore.workcopy import changes_since  # 分表兼容（见 workcopy.changes_since）
+    return changes_since(src, ws, rev, limit=limit)
