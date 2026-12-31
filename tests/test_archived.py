@@ -82,6 +82,13 @@ def test_land_web_skips_archived_and_resumes(monkeypatch, tmp_path, capsys):
         assert ran == ["b"]
         assert "归档后新网站票 3 张" in capsys.readouterr().out
         assert json.loads(sp.read_text(encoding="utf-8"))["_archived"] == {"a": 3}
+        monkeypatch.setattr(L, "cursors", lambda: {"b": 7})   # 归档书一张票都不剩、掉出书目：照样数、照样报
+        count[0] = 0
+        L.main(["--once"])
+        assert "归档书新票减少 a" in capsys.readouterr().out
+        monkeypatch.setattr(L, "cursors", lambda: {"a": 5, "b": 7})
+        ran.clear()
+        ran.append("b")
         count[0] = 1
         L.main(["--once", "--books", "a"])                  # 手动点名也不落
         out = capsys.readouterr().out
