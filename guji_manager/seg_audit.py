@@ -9,6 +9,8 @@
                 里绝大多数字是全的。某页没有 cell_shrink 才退回行框量法（覆盖行里写明）。
   unboxed       有字没框：列内有整字大小的墨，却没有任何最终字框盖住（漏切的抬头字、串行页、被劈开只框了半个）。P0。
                 版框条、麻点（钤印／污损）不报；藏书章大字仍会误报，须看图。
+  straddle      整页错半列：界栏（版面纵向带里贯穿的竖线）落在大字格框内部。同页 ≥3 列才报，P0。
+                （12-31 汉书：现行 ★main 6 页整页错半列、目录页 01:55／01:61，出口闸和别的检测器都没拦住。）
   all_cut       正文列「字被切两格／两字并一格」：疑切开、疑并格（列尾拉长不报）。P1。
   wide_col      某列宽 >1.6×本页中位列宽（两物理列并成一列，border_detect 漏竖线）。P0。
   seam          整页通栏细横线（拼缝双横线）离上/下粗框 >40px、横穿首/末行字。P1（建议 hint：seam_band_erase）。
@@ -34,11 +36,12 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 
 P0, P1, P2 = "P0", "P1", "P2"
-SCANNERS = ("tail_overrun", "unboxed", "all_cut", "wide_col", "seam", "t3", "premain", "cellq")
-IMAGE_SCANNERS = ("tail_overrun", "unboxed", "all_cut", "seam", "t3")      # 要原图；wide_col／premain 只读产物
+SCANNERS = ("tail_overrun", "unboxed", "straddle", "all_cut", "wide_col", "seam", "t3", "premain", "cellq")
+IMAGE_SCANNERS = ("tail_overrun", "unboxed", "straddle", "all_cut", "seam", "t3")      # 要原图；wide_col／premain 只读产物
 TAIL_FLAG, TAIL_FIX = 0.18, 0.4        # e／格高：打旗、要修
 SPECK_DEMOTE = 0.6                     # 框外斑点密度（面积<25px 的墨点个数／千像素）≥此值：钤印／污渍斑页，P0 只降 P1，不删（GM1 12-24）
 WIDE_RATIO = 1.6
+STRADDLE_FILL, STRADDLE_MIN_COLS, STRADDLE_MARGIN = 0.85, 3, 0.12       # 界栏占版面高、同页几列、框左右各让出多少
 PREMAIN_P0 = ("INK_BLANK", "FEWER")     # 其余 premain 类别在 audit 里记 P1
 CQ_P0, CQ_P1 = 0.99, 0.8
 SKIP_PAGES_LE = {"tail_overrun": 6, "all_cut": 3}   # 封面、序跋页不扫（同书仓脚本）
@@ -308,6 +311,56 @@ def _frame_bottom(ink8) -> int:
     H = ink8.shape[0]
     rows = np.where(ink8[int(H * 0.7):].mean(1) >= 0.45)[0]
     return int(H * 0.7) + int(rows[0]) if len(rows) else H
+
+
+def rule_line_cover(ink):
+    """每个横坐标在版面纵向 20%–90% 带内有墨的行占比。界栏接近 1，字的竖笔远低于此。
+    页面会歪一点：按几档斜率把每 40 行平移后再数，取最好的一档；左右各并 2 px 容线本身的弯。"""
+    import numpy as np
+    H, W = ink.shape
+    band = ink[int(H * 0.2):int(H * 0.9)]
+    if not band.shape[0]:
+        return np.zeros(W)
+    wide = band.copy()
+    for k in (1, 2):
+        wide[:, k:] |= band[:, :-k]
+        wide[:, :-k] |= band[:, k:]
+    starts = range(0, wide.shape[0], 40)
+    sums = [wide[y:y + 40].sum(axis=0) for y in starts]
+    best = np.zeros(W)
+    for slope in np.arange(-0.016, 0.0161, 0.002):
+        acc = np.zeros(W)
+        for y, t in zip(starts, sums):
+            dx = int(round(slope * (y - wide.shape[0] / 2)))
+            if dx >= 0:
+                acc[:W - dx] += t[dx:]
+            else:
+                acc[-dx:] += t[:W + dx]
+        best = np.maximum(best, acc / wide.shape[0])
+    return best
+
+
+def scan_straddle(vol: str, page: int, cols: list[dict], ink, W: int) -> list[Hit]:
+    """整页错半列：界栏落在列内大字格框的内部（12%–88%）；同页 ≥3 列才报。"""
+    import numpy as np
+    cover = rule_line_cover(ink)
+    bad = []
+    for c in cols:
+        boxes = [cell_box(x, W) for x in c["cells"] if x.get("kind") == "char" and not x.get("sub") and x.get("quad_page")]
+        if len(boxes) < 2:
+            continue
+        x0, x1 = float(np.median([b[0] for b in boxes])), float(np.median([b[2] for b in boxes]))
+        w = x1 - x0
+        a, z = max(int(x0 + STRADDLE_MARGIN * w), 0), min(int(x1 - STRADDLE_MARGIN * w), cover.shape[0])
+        if w < 40 or z <= a:
+            continue
+        i = a + int(cover[a:z].argmax())
+        if cover[i] > STRADDLE_FILL:
+            bad.append((c["col"], round(float(cover[i]), 2), int(100 * (i - x0) / w)))
+    if len(bad) < STRADDLE_MIN_COLS:
+        return []
+    return [Hit(vol, page, col, "-", "straddle", P0, fill,
+                f"格框内 {at}% 处是一条界栏（占版面高 {fill:.2f}），同页 {len(bad)} 列如此：疑整页错半列") for col, fill, at in bad]
 
 
 def scan_all_cut(vol: str, page: int, cols: list[dict], ink, W: int) -> list[Hit]:
@@ -617,6 +670,8 @@ def audit(vols: list[str], products: Path, ws: Path, *, images: Path | None = No
                     hits += scan_tail_overrun_final(vol, pg, final, ink)
                 elif s == "unboxed":
                     hits += scan_unboxed(vol, pg, final, ink)
+                elif s == "straddle":
+                    hits += scan_straddle(vol, pg, cols, ink, W)
                 elif s == "all_cut":
                     hits += scan_all_cut(vol, pg, cols, ink, W)
                 elif s == "seam":

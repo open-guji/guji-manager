@@ -225,3 +225,14 @@ def test_unboxed_char_reported_but_specks_not():
     ink[0:240] = False
     ink[140:220:6, 155:245:6] = True         # 麻点
     assert SA.scan_unboxed("01", 5, _final(boxes), ink) == []
+
+
+def test_straddle_needs_three_columns():
+    cols = [_col(col=i + 1, x0=20 + i * 90, x1=100 + i * 90) for i in range(4)]
+    ink = _ink()
+    for i in range(3):
+        ink[:, 60 + i * 90:63 + i * 90] = True            # 三列框中间各穿一条通栏界栏
+    assert [h.col for h in SA.scan_straddle("01", 5, cols, ink, W)] == [1, 2, 3]
+    ink[:, 240:243] = False                               # 只剩两列：当个别情况，不报
+    ink[ink.shape[0] // 2:, 240:243] = True               # 半截竖线（字的竖笔、印痕）不算界栏
+    assert SA.scan_straddle("01", 5, cols, ink, W) == []
