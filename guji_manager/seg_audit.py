@@ -163,7 +163,8 @@ def final_boxes(path: Path, W: int) -> list[dict] | None:
     """cell_shrink 页 → [{"col", "cells": [{"slot","sub","empty","box":(x0,y0,x1,y1)}]}]（x 已翻回原图坐标）。没有这页返回 None。"""
     if not path.is_file():
         return None
-    cols = (json.loads(path.read_text(encoding="utf-8")).get("char_index") or {}).get("columns", [])
+    from .alt_cut import cell_shrink_columns       # 备选切法列读 alt_columns 那份，不直接读 columns
+    cols = cell_shrink_columns(json.loads(path.read_text(encoding="utf-8")), path.parent.parent, int(path.stem[1:]))
     out = []
     for c in cols:
         cells = []
