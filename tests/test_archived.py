@@ -105,3 +105,9 @@ def test_restore_removes_registry_row_only_when_verified(tmp_path):
     con.execute("INSERT INTO archived_book (ws, book, archived_at) VALUES ('w2','w2',?)", (AT,))
     assert set(ba.restore_book(con, store, "a").values()) == {"ok"}
     assert [r[0] for r in con.execute("SELECT ws FROM archived_book")] == ["w2"]
+
+
+def test_keep_live_drops_archived_books(monkeypatch, capsys):
+    monkeypatch.setattr(A, "load", lambda conn=None: {"b1": {"ws": "b1", "book": "b1", "archived_at": AT}})
+    assert A.keep_live(["a", "b1", "c"]) == ["a", "c"]
+    assert "已归档，跳过：b1" in capsys.readouterr().err
