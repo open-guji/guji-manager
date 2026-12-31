@@ -238,3 +238,55 @@ def delete_book(conn, ws: str, books: list[str] | None = None, *, keep_feedback:
         for t in book_tables(conn):
             n[t] = conn.execute(f'DELETE FROM "{t}" WHERE book IN ({",".join("?" * len(bs))})', bs).rowcount
     return n
+
+
+#: 备份进书仓的表（待审、决定、裁定类；用户 2026-12-31 定）。其余表只留在导出目录／私有备份
+REPO_TABLES = ("pending_items", "text_decision", "ctx_ruling", "decision_void_log", "events")
+
+
+def backup_to_repo(export_dir: str, repo_dir: str, *, date: str | None = None, push: bool = False) -> dict:
+    """把导出目录里 REPO_TABLES 的文件复制进书仓 `archive/central-db-<日期>/`，附 manifest 子集和 README，核对哈希后 commit（push=True 再推并核对远端提交）。
+    返回 {dir, tables, commit, pushed}。书仓必须已克隆、在 main 上、工作区干净（只 add 这个目录）。"""
+    import shutil
+    import subprocess
+    date = date or time.strftime("%Y%m%d", time.gmtime())
+    store = DirStore(export_dir)
+    bad = {t: v for t, v in verify_archive(store, "").items() if v != "ok"}
+    if bad:
+        raise ValueError(f"导出目录自身没通过核对，不备份：{bad}")
+    man = json.loads(store.get("manifest.json"))
+    dest = os.path.join(repo_dir, "archive", f"central-db-{date}")
+    os.makedirs(dest, exist_ok=True)
+    sub, lines = {}, []
+    for t in REPO_TABLES:
+        if t not in man:
+            continue
+        sub[t] = man[t]
+        if man[t]["rows"]:
+            shutil.copy(os.path.join(export_dir, f"{t}.jsonl.gz"), os.path.join(dest, f"{t}.jsonl.gz"))
+            with open(os.path.join(dest, f"{t}.jsonl.gz"), "rb") as f:
+                if hashlib.sha256(f.read()).hexdigest() != man[t]["sha256_gz"]:
+                    raise ValueError(f"{t} 复制后哈希不符")
+        lines.append(f"| {t}.jsonl.gz | {t} | {man[t]['rows']:,} |")
+    sub["_meta"] = man["_meta"]
+    with open(os.path.join(dest, "manifest.json"), "w", encoding="utf-8") as f:
+        json.dump(sub, f, ensure_ascii=False, indent=1)
+    with open(os.path.join(dest, "README.md"), "w", encoding="utf-8") as f:
+        f.write(f"# 中心库归档（{date}）\n\n整本归档时从中心库导出的待审、决定、裁定类表。恢复、核对见 guji-manager `guji db restore-book`。\n\n"
+                "| 文件 | 表 | 行数 |\n|---|---|---|\n" + "\n".join(lines) + "\n\n"
+                "- 格式：每行一个 JSON 数组，列顺序见 manifest.json 的 `cols`；manifest 记行数、行哈希和、gz 哈希。导出时刻见 `_meta.at`。\n"
+                "- 完整各表另存私有备份。\n")
+    rel = os.path.relpath(dest, repo_dir)
+    run = lambda *a: subprocess.run(["git", "-C", repo_dir, *a], check=True, capture_output=True, text=True).stdout.strip()
+    run("add", rel)
+    out = {"dir": rel, "tables": sorted(sub.keys() - {"_meta"}), "commit": None, "pushed": False}
+    if run("status", "--porcelain", "--", rel):
+        run("commit", "-m", f"archive: 中心库待审、决定、裁定表整本归档（{date}）")
+        out["commit"] = run("rev-parse", "HEAD")
+        if push:
+            run("push", "origin", "HEAD")
+            remote = run("ls-remote", "origin", "HEAD").split()[0]
+            if remote != out["commit"]:
+                raise RuntimeError(f"推送后远端提交 {remote[:8]} 与本地 {out['commit'][:8]} 不一致")
+            out["pushed"] = True
+    return out
