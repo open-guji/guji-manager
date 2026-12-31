@@ -66,6 +66,14 @@ def gate(products: Path, book: str, ws: Path, text_id: str, out: Path, label: st
         print(f"⚠ {book}：缺字形库，待审原因不可靠（已放行 v01_allow_no_glyphdb）", file=sys.stderr)
     if fn is not None:
         RS.lib_counts = lambda _p: fn
+    # 原因归类要读 SQLite：传 exemplars.jsonl 进去读不了，lib_missing 就没有细分（all_zero 永远数不出来，2c 判停等于没有）
+    db = ws / "output/glyph.db"
+    if db.exists() and db.stat().st_size:
+        src_db = db
+    else:
+        src_db = src
+        if fn is not None:          # 没有 glyph.db：按本书刻例数细分，借库有无看不出，一律当没有（宁可多拦）
+            RS.lib_split_counts = lambda _p: (lambda ch: (fn(ch), 0))
     sp = specs()
     from guji_manager import seg_verified as SV
     sv = SV.load(ws, book, label)             # 书仓 seg-verified/<册>.txt；有效就以它为准（产物根旧文件另提示）
@@ -77,12 +85,12 @@ def gate(products: Path, book: str, ws: Path, text_id: str, out: Path, label: st
     _kw = {} if sv.cells is None else {"seg_verified": sv.cells}      # 没有书仓清单时调用形状不变
     cells = RS.book_cells(products, book, **_kw)
     doc = {"cells": [{"cell": f"{book}:{k}", "why": c.doubts} for k, c in cells.items()]}
-    res = RS.reasons_for_pending(doc, products, book, glyph_db=src, **_kw)
+    res = RS.reasons_for_pending(doc, products, book, glyph_db=src_db, **_kw)
     sv_stat = None
     if sv.cells:       # 有书仓清单（有扣的格）：再跑一遍不扣清单，原始计数一起报（免得缺陷被人工划掉看不出）
         raw_cells = RS.book_cells(products, book, seg_verified=set())
         raw_res = RS.reasons_for_pending({"cells": [{"cell": f"{book}:{k}", "why": c.doubts} for k, c in raw_cells.items()]},
-                                         products, book, glyph_db=src, seg_verified=set())
+                                         products, book, glyph_db=src_db, seg_verified=set())
         _sd = lambda rr: {k for k, (r_, _d) in rr.items() if r_.value == "seg_defect"}
         raw_sd, now_sd = _sd(raw_res), _sd(res)
         _col = lambda ks: {":".join(k.split(":")[1:3]) for k in ks}
@@ -131,7 +139,7 @@ def gate(products: Path, book: str, ws: Path, text_id: str, out: Path, label: st
     by_page = defaultdict(list)
     for x in algo:
         by_page[int(x["cell"].split(":")[1])].append(x)
-    summ = {"book": book, "n": len(rows), "by_reason": dict(Counter(x["reason"] for x in rows).most_common()),
+    summ = {"book": book, "label": label, "n": len(rows), "by_reason": dict(Counter(x["reason"] for x in rows).most_common()),
             "algo": len(algo), "unaligned": len(unal), "unaligned_pages": sorted({int(x["cell"].split(":")[1]) for x in unal}),
             "first_entry": len(first_entry_rows(rows)),
             "first_entry_chars": sorted({x["ref"] for x in first_entry_rows(rows) if x["ref"]}),
@@ -938,27 +946,33 @@ def main(argv: list[str] | None = None) -> int:
     print(f"待审 {s['n']} 格：{s['by_reason']}")
     if s["unaligned"]:
         print(f"ℹ 其中参校本未对齐 {s['unaligned']} 格（{len(s['unaligned_pages'])} 页），只算待审、不挡首发（用户 12-24 定）")
+    stop = False                 # 2d 出口（--gate-only）四项一起查、一起报；3d 出 v0.1 仍是一项不过就停
     if s["algo"]:
         print(f"✗ 算法再处理 {s['algo']} 格（{len(s['algo_pages'])} 页），不出 v0.1：")
         for p, v in s["algo_pages"].items():
             print(f"  p{p}: " + "；".join(v))
         print(f"  清单 {out}/cells.tsv；按页画框看图（tools/开书/全唐文/draw_page.py），改册配置／格位表后重跑")
         if not a.force:
-            return 2
-        for x in g["rows"]:              # 人看过、定为修不了也不值得再跑的（如空页墨点）：转留人审，交接单单列
-            if x["fate"] == "算法再处理":
-                x["fate"] = "留人审（切分残留，--force）"
+            if not a.gate_only:
+                return 2
+            stop = True
+        else:
+            for x in g["rows"]:          # 人看过、定为修不了也不值得再跑的（如空页墨点）：转留人审，交接单单列
+                if x["fate"] == "算法再处理":
+                    x["fate"] = "留人审（切分残留，--force）"
     if s["first_entry"]:
         chars = "".join(s["first_entry_chars"])
         print(f"✗ 第一次进库的新字还有 {s['first_entry']} 格（{len(s['first_entry_chars'])} 字：{chars[:60]}），2c 没做完：先出新字快审页入库再出 v0.1"
               f"（guji-agent「lib_missing 新字快审」；清单 {out}/cells.tsv 里 detail=all_zero:*）")
         if not a.allow_first_entry:
-            return 2
+            if not a.gate_only:
+                return 2
+            stop = True
     if a.gate_only:
         from . import step2_exit
         ok = step2_exit.check(py, ws, book, a.label, env, out,
                               allow_no_hardgate=a.allow_no_hardgate, allow_no_pair=a.allow_no_pair)
-        return 0 if ok else 2
+        return 0 if ok and not stop else 2
     step9(py, book, ws, env)
     import re
     m = re.match(r"cv(.+?)(?:pg([0-9a-f]+))?-c", a.label)          # 包标签：cv<版本>[pg<commit>]-c<语料>-g-…
