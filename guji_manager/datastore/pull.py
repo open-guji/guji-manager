@@ -117,6 +117,6 @@ def diff_branches(a, b, ws: str, show: int = 20) -> dict:
     }
 
 
-def _wc_changes_since(src, ws, rev, limit=1):
+def _wc_changes_since(src, ws, rev, limit=None):
     from guji_manager.datastore.workcopy import changes_since  # 分表兼容（见 workcopy.changes_since）
     return changes_since(src, ws, rev, limit=limit)
