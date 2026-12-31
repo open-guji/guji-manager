@@ -1,3 +1,0 @@
-- 判停闸数不到「第一次进库的新字」（`lib_missing/all_zero` 恒为 0）：原因归类读的是 `exemplars.jsonl` 而不是 `glyph.db`，没有细分。修后 2d 出口和 3d 出 v0.1 会真的挡（汉书现行包 88 格、67 字）；`--allow-first-entry` 仍可放行。
-- `--gate-only`：切分、新字、2b 硬闸、2d 分类器四项一起查、一起报，不再前两项一不过就停。
-- `guji text launch prepare <册> -w <工作区> …` 这个文档写法一直报「缺 -w」，已修。
