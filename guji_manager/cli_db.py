@@ -485,7 +485,7 @@ def _with_web_sync(res: dict, ws_dir: Path, gitmode, dry_run: bool) -> dict:
     if dry_run:
         return res
     try:
-        res["web_sync"] = gitmode.web_sync(ws_dir, runner=only_workspace)
+        res["web_sync"] = gitmode.web_sync(ws_dir, runner=only_workspace, dry_run=dry_run)
     except Exception as e:  # noqa: BLE001
         res["web_sync_error"] = f"{type(e).__name__}: {str(e)[:300]}（git 已推；稍后 guji db web-sync -w … 补同步）"
         print("⚠️ " + res["web_sync_error"], file=sys.stderr)
@@ -494,6 +494,8 @@ def _with_web_sync(res: dict, ws_dir: Path, gitmode, dry_run: bool) -> dict:
 
 def _git_mode_cmd(args, ws_dir: Path, gitmode) -> dict:
     """git 模式（workspace.yaml 有 ``storage: git``）：pull／push／sync／status 走书仓。"""
+    if args.action in ("push", "sync"):
+        _write_lock_guard(ws_dir, args.action, args.dry_run)      # 写库锁（全唐文、殿本）git 模式也要认
     try:
         if args.action == "pull":
             return gitmode.pull(ws_dir)
@@ -569,6 +571,7 @@ def cmd_db(args) -> None:
         if args.dry_run:
             _print({"dry_run": True, "would_register": ws_id})
             return
+        _write_lock_guard(ws_dir, "ops", args.dry_run)
         b = HttpBackend(branch=_branch())
         b.batch([("INSERT OR REPLACE INTO db_meta (key, value) VALUES (?, ?)", [f"git_ws:{ws_id}", "1"])], None)
         _print({"registered": ws_id, "key": f"git_ws:{ws_id}"})
@@ -577,6 +580,7 @@ def cmd_db(args) -> None:
         from .datastore import gitmode
         if ws_dir is None or not gitmode.is_git_mode(ws_dir):
             raise SystemExit("db web-sync 只用于 git 模式的工作区（-w <仓>，workspace.yaml 有 storage: git）")
+        _write_lock_guard(ws_dir, "push", args.dry_run)
         try:
             _print(gitmode.web_sync(ws_dir, runner=only_workspace, only=args.only, dry_run=args.dry_run))
         except gitmode.GitModeError as e:

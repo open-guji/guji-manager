@@ -46,7 +46,8 @@ def is_git_mode(ws_dir: Path | str | None) -> bool:
 
 
 def _git(ws_dir: Path, *args: str, check: bool = True, timeout: int = 900) -> subprocess.CompletedProcess:
-    r = subprocess.run(["git", "-C", str(ws_dir), *args], capture_output=True, text=True, timeout=timeout)
+    ident = ["-c", "user.name=guji-manager", "-c", "user.email=guji-manager@users.noreply.github.com"]   # 变基要提交者身份（CI／新机器没配）
+    r = subprocess.run(["git", "-C", str(ws_dir), *ident, *args], capture_output=True, text=True, timeout=timeout)
     if check and r.returncode != 0:
         raise GitModeError(f"git {' '.join(args[:3])} 失败：{(r.stderr or r.stdout).strip()[:400]}")
     return r
@@ -108,7 +109,7 @@ def push(ws_dir: Path, *, dry_run: bool = False, message: str | None = None, ret
         actor = os.environ.get("GUJI_ACTOR") or os.environ.get("USER") or "guji"
         _git(ws_dir, "add", "-A", "--", *scope)
         msg = message or f"db push（git 模式）：{len(dirty)} 个文件 · {actor} · {time.strftime('%Y-%m-%d %H:%M:%SZ', time.gmtime())}"
-        _git(ws_dir, "-c", "user.name=guji-manager", "-c", "user.email=guji-manager@users.noreply.github.com", "commit", "-q", "-m", msg)
+        _git(ws_dir, "commit", "-q", "-m", msg)
         committed = True
     ahead = _git(ws_dir, "rev-list", "--count", "@{u}..HEAD", check=False).stdout.strip()
     last = ""
