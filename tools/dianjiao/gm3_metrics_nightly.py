@@ -989,6 +989,8 @@ def run(a, client=None) -> int:
     state.mkdir(parents=True, exist_ok=True)
     if a.ws is None:
         a.ws = auto_ws(Path(getattr(a, "land_root", None) or Path.home() / "land-web")) if getattr(a, "land", False) else list(PENDING_WS)
+    from guji_manager.datastore import archived      # 整本归档的书不跑（用户 12-30；不跳的话落地子进程每晚失败、RUN_STATUS 报坏）
+    a.ws = archived.keep_live(a.ws)
     out_dir = Path(a.out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     rows_out: list[dict] = []
