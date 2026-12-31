@@ -1,6 +1,6 @@
 # 第二步　自动化流程（pipeline）
 
-多册分批（一般 10 册一批），一轮一轮跑 CV 管线、修切分、补少见字、处理形近字，把人审率压到本书目标线；本批判停（2d 出口）后标 **★main 包**、入字格身份账 `u`，交第三步完成 3a–3c 后由 **3d** 一次性落 **book-text v0.1** 并待审上网（2026-12-30 用户定：2e 取消，整体挪到 3d；判停闸留在 2d 出口）。
+多册分批（一般 10 册一批），2a 跑 CV 管线、跑完自动标 main，再由 AI 做 2b 切分验收检查修复、2c 少见字生僻字、2d 形近字看图各一轮；4a 碰到的问题尽量前移到 2a 解决。第二步不出 v0.1。本批判停（2d 出口）后以 **★main 包**入字格身份账 `u`，交第三步完成 3a–3c 后由 **3d** 一次性落 **book-text v0.1** 并待审上网（2026-12-30 用户定：2e 取消，整体挪到 3d；判停闸留在 2d 出口）。
 怎么做见 Wiki [第二步-自动化流程](../../wiki/第二步-自动化流程.md)（主文 [迭代流程](../../wiki/自动化流程/迭代流程.md)）。命令前缀 `guji pipeline`（[命令速查](../00-总览/命令速查.md)）；小步表「命令」列每条都能在 `guji pipeline commands` 里找到，跨步命令写所属步前缀（如 2d 判停的 `guji text launch prepare --gate-only`），由 `tests/test_step2_readme.py` 守着。
 
 ## 第二步与第三步／4a 的关系
@@ -16,12 +16,16 @@
 
 | 小步 | 输入 | 输出 | 命令 | 教程 |
 |---|---|---|---|---|
-| 2a 跑一轮 | 上一轮 2b–2d 的修复（cv PR、书仓 `k`、字形库 `g`、册 yaml／钉子／裁定） | 新 ★main 产物包；本轮人审率进后台；待审按 `pending_reason` 归层的派活表；时间账 | `guji pipeline <管线> <册>`、`job precheck／submit／show`、`status`、`rerun`、`products pack／diff`、`round-check`（含 0 页空跑闸）、`close-check`、`iterate` | [跑CV管线](../../wiki/自动化流程/跑CV管线.md) |
-| 2b 切分 | `seg check／gate` 的结构列清单；下游报回的切分错 | 修好的切分（cv PR、书仓 `k`、册配置、`manual-cells`）；根因台账、本书尺子 | `guji pipeline seg check／gate／premain／pin／pins-stale／pins-lint／ruler`；升 cv／升钉后重切前先跑 `guji feedback recut-precheck`（缺 geom 整列钉、大印页 stain_fit、新旧产物目录并存；前移登记 F-GM4-1206a／h） | [切分检查与优化](../../wiki/自动化流程/切分检查与优化.md) |
-| 2c 少见字入库 | L 类待审（`lib_missing`、`lib_sparse_*`、`lib_unrecognized`…）；回库候选 | 字形库快照 `g<N>` 并钉住；回库与库文一致报告 | `guji review-pages build char_grid`、`triage`、`guji events route`、`glyph-db snapshot／pin-verify`、`recheck` | [少见字入库与OCR候选](../../wiki/自动化流程/少见字入库与OCR候选.md) |
-| 2d 形近字与判停 | Z（字组）、N（形近护栏）、V（异体）类待审；本批 2b–2d 判停收口 | 每组判法（刻形模板／CNN、码位归一、书级形近表，或交 3a）；金标；码位口径；过判停闸（`algo=0`、`first_entry=0`）的 ★main 包与字格身份账 `u`（不落 book-text、不开待审） | `guji pipeline groups`、`promote mine`、`pair-attr`、`model`、`guji pipeline close-check --tier rough`、`guji text launch prepare --gate-only`；页级体检看 `guji pipeline round-check` 包里的 pages.tsv（页内正文待审 ≥5 格的页整页回 2b／1d 复核）；`guji uid sync` | [形近字处理](../../wiki/自动化流程/形近字处理.md)；3d 出 v0.1 规格 [3-文意与知识/出v0.1与导入book-text](../3-文意与知识/出v0.1与导入book-text.md) |
+| 2a 跑 pipeline | 上一轮 2b–2d 的修复（cv PR、书仓 `k`、字形库 `g`、册 yaml／钉子／裁定） | 新 ★main 产物包；本轮人审率进后台；待审按 `pending_reason` 归层的派活表；时间账 | `guji pipeline <管线> <册>`、`job precheck／submit／show`、`status`、`rerun`、`products pack／diff`、`round-check`（含 0 页空跑闸）、`close-check`、`iterate` | [跑CV管线](../../wiki/自动化流程/跑CV管线.md) |
+| 2b 切分验收修复（AI） | `seg check／gate` 的结构列清单；下游报回的切分错 | 修好的切分（cv PR、书仓 `k`、册配置、`manual-cells`）；根因台账、本书尺子 | `guji pipeline seg check／gate／premain／pin／pins-stale／pins-lint／ruler`；升 cv／升钉后重切前先跑 `guji feedback recut-precheck`（缺 geom 整列钉、大印页 stain_fit、新旧产物目录并存；前移登记 F-GM4-1206a／h） | [切分检查与优化](../../wiki/自动化流程/切分检查与优化.md) |
+| 2c 少见字生僻字（AI） | L 类待审（`lib_missing`、`lib_sparse_*`、`lib_unrecognized`…）；回库候选 | 字形库快照 `g<N>` 并钉住；回库与库文一致报告 | `guji review-pages build char_grid`、`triage`、`guji events route`、`glyph-db snapshot／pin-verify`、`recheck` | [少见字入库与OCR候选](../../wiki/自动化流程/少见字入库与OCR候选.md) |
+| 2d 形近字看图（AI）与判停 | Z（字组）、N（形近护栏）、V（异体）类待审；本批 2b–2d 判停收口 | 每组判法（刻形模板／CNN、码位归一、书级形近表，或交 3a）；金标；码位口径；过判停闸（`algo=0`、`first_entry=0`）的 ★main 包与字格身份账 `u`（不落 book-text、不开待审） | `guji pipeline groups`、`promote mine`、`pair-attr`、`model`、`guji pipeline close-check --tier rough`、`guji text launch prepare --gate-only`；页级体检看 `guji pipeline round-check` 包里的 pages.tsv（页内正文待审 ≥5 格的页整页回 2b／1d 复核）；`guji uid sync` | [形近字处理](../../wiki/自动化流程/形近字处理.md)；3d 出 v0.1 规格 [3-文意与知识/出v0.1与导入book-text](../3-文意与知识/出v0.1与导入book-text.md) |
 
 **人审以网站为终局**（sheldon 12-03）：第二步只留两类人点——2c 第一次进库的字、2d 金标与码位口径；其余要人看的格留给 [3a 文意判字](../3-文意与知识/) 先判，判不了的随 **3d** 落 `book-text v0.1` 后上网站（第四步）。第二步到「2d 判停过闸、标 ★main、入 `uid` 账」为止，**本步不写 book-text、不往 D1 开待审条目**。人审进库（裁定事件 harvest、落字形库）在 2c 做。
+
+## 验收数据
+
+每步过不过看数据。2b–2d 用 guji-agent `plugins/guji/scripts/step2_accept.py` 出表，标准见 skill `guji-step2-pipeline` 的「每步验收」。看图认字不单独作为放行依据。
 
 ## 规格与事实
 

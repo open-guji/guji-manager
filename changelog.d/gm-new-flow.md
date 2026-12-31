@@ -1,0 +1,1 @@
+- PATCH（12-30，GM，用户定总流程 GM1–GM6，不留兼容）：**不兼容改动**：`python -m guji_manager.qc4e` 改为 `guji_manager.qc4f`，指标键 `…ALL.QC4E.*` 改 `…ALL.QC4F.*`；删 `tools/开书/出v01.py`（用 `guji text launch prepare`）；`round-check` 汇总字段 `pass_2e`、列「2e」改 `pass_2d`、「2d」。文档目录 `doc/4-反馈迭代` 改 `doc/4-迭代`，Wiki 页「第四步-反馈迭代」改「第四步-迭代」，删 `wiki/自动化流程/出v0.1.md`；步骤说明按新流程改写（2b–2d AI 驱动、3d 验收出 v0.1、GM6 用户反馈）。

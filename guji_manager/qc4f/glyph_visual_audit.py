@@ -1,4 +1,4 @@
-"""4e-3（视觉 4c）：字形库 256×256 切片墨量余弦聚类、离群与特殊字自检。
+"""4f-3（视觉 4c）：字形库 256×256 切片墨量余弦聚类、离群与特殊字自检。
 
 - 从 `https://blob.open-guji.com/sha256/{sha[:2]}/{sha}.png` 拉取不可变切片；
 - 下采样为 20×20 反相墨量向量并做 L2 归一化；
@@ -77,7 +77,7 @@ def _fetch_and_vectorize(sha: str, size: int = 20, timeout: int = 20) -> list[fl
         raise RuntimeError("视觉 4c 需要 Pillow（pip install pillow）") from e
 
     url = blob_url_for_sha(sha)
-    req = urllib.request.Request(url, headers={"User-Agent": "guji-manager-qc4e/0.1"})
+    req = urllib.request.Request(url, headers={"User-Agent": "guji-manager-qc4f/0.1"})
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             raw = resp.read()

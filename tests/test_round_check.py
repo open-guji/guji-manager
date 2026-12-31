@@ -454,12 +454,12 @@ def test_exit_4a_counts():
 def test_verdict_and_summary_show_4a_and_land_stale():
     s = _summary()
     s["exit_4a"] = {"c01": 3, "unknown": 0, "no_landing": 0, "no_landing_codes": [], "pass": False}
-    s["pass_2e"] = False
+    s["pass_2d"] = False
     s["land_stale"] = {"landed": "046-r10", "main": "046-r11"}
     v = RC.verdict_line(s)
-    assert "C01 3" in v and "2e 不算过" in v and "待审单落后" in v and "046-r10" in v
+    assert "C01 3" in v and "2d 不算过" in v and "待审单落后" in v and "046-r10" in v
     row = RC.summary_row({"id": 1, "book": "046", "status": "succeeded"}, s)
-    assert row["C01"] == 3 and row["2e"] == "不过" and row["待审单落后"] == "046-r10→046-r11"
+    assert row["C01"] == 3 and row["2d"] == "不过" and row["待审单落后"] == "046-r10→046-r11"
     assert "待审单落后" not in RC.verdict_line(_summary())
 
 

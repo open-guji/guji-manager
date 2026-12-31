@@ -1,4 +1,4 @@
-"""4e 质量控制（QC）通用工具包。
+"""4f 质量控制（QC）通用工具包。
 
 把殿本《欽定四庫全書總目》收尾期间验证过的 5 类质量核查脚本沉淀为可复用模块：
 1. `seg_defect_audit`：D1 `seg_defect` + 选字与现行 `book-text` `cord.json` 几何畸变对账
@@ -12,10 +12,10 @@
 
 from __future__ import annotations
 
-QC4E_VERSION = "0.1.0"
-METRIC_PREFIX = "BOOK.{book_id}.ALL.QC4E"
+QC4F_VERSION = "0.1.0"
+METRIC_PREFIX = "BOOK.{book_id}.ALL.QC4F"
 
 __all__ = [
-    "QC4E_VERSION",
+    "QC4F_VERSION",
     "METRIC_PREFIX",
 ]

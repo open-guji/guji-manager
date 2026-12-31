@@ -580,7 +580,7 @@ def blank_unaccepted_pair_clf(products: Path, book: str, text_id: str, out: Path
 
 def handoff(out: Path, book: str, label: str, rows: list, man: dict) -> None:
     by = Counter(x["reason"] for x in rows)
-    L = [f"# 第 {book} 册 v0.1 交接单（{date.today()}，出v01.py 生成）", "",
+    L = [f"# 第 {book} 册 v0.1 交接单（{date.today()}，guji text launch prepare 生成）", "",
          f"- 底：产物包 `{label}`（cv {man.get('cv_version') or '?'}），须已标 main。",
          f"- 待审 {len(rows)} 格；收口去向：全部**留人审**（放行 0、算法再处理 0），交精校。",
          "- 逐格：同目录 `cells.tsv`。", "", "| pending_reason | 格数 |", "|---|---|"]

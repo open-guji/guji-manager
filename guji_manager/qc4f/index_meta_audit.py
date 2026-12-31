@@ -1,4 +1,4 @@
-"""4e-5：`book-text` `default/index.json` 元数据出口核查。
+"""4f-5：`book-text` `default/index.json` 元数据出口核查。
 
 检查：
 1. `text_version >= 1.0` 的章节是否仍误标 `proofing: true`；
@@ -87,7 +87,7 @@ def audit_index_meta(
         )
 
     metrics = {
-        "step": "4e-index-meta",
+        "step": "4f-index-meta",
         "chapters_total": len(items),
         "v1_proofing_open_cnt": len(v1_proofing_open),
         "missing_source_pack_cnt": len(missing_source_pack),

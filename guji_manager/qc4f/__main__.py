@@ -1,4 +1,4 @@
-"""命令行入口：`python -m guji_manager.qc4e <子命令> ...`"""
+"""命令行入口：`python -m guji_manager.qc4f <子命令> ...`"""
 
 from __future__ import annotations
 
@@ -41,23 +41,23 @@ def _load_json_opt(path: str | None) -> dict[str, Any] | None:
 
 
 def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(prog="python -m guji_manager.qc4e", description="4e 质量控制（QC）通用工具集")
+    ap = argparse.ArgumentParser(prog="python -m guji_manager.qc4f", description="4f 质量控制（QC）通用工具集")
     sub = ap.add_subparsers(dest="cmd", required=True)
 
-    p_sd = sub.add_parser("seg-defect", help="4e-1: D1 seg_defect + 选字 与 book-text 坐标对账")
+    p_sd = sub.add_parser("seg-defect", help="4f-1: D1 seg_defect + 选字 与 book-text 坐标对账")
     p_sd.add_argument("--ws", required=True, help="中心库工作区/书ID")
     p_sd.add_argument("--bt-default", required=True, help="book-text default/ 目录路径")
     p_sd.add_argument("--out-tsv", help="明细 TSV 输出路径")
     p_sd.add_argument("--out-json", help="指标 JSON 输出路径")
 
-    p_gu = sub.add_parser("glyph-u", help="4e-2: glyph_instances u 覆盖率核查（只读；导出回填计划供正式推库）")
+    p_gu = sub.add_parser("glyph-u", help="4f-2: glyph_instances u 覆盖率核查（只读；导出回填计划供正式推库）")
     p_gu.add_argument("--ws", required=True)
     p_gu.add_argument("--bt-default", required=True)
     p_gu.add_argument("--out-tsv")
     p_gu.add_argument("--out-json")
     p_gu.add_argument("--out-plan", help="导出精确匹配 raw.u 候选计划 JSON（严禁直写 D1，需走官方推库更新校验值）")
 
-    p_gv = sub.add_parser("glyph-visual", help="4e-3: 视觉 4c 切片余弦聚类与离群自检")
+    p_gv = sub.add_parser("glyph-visual", help="4f-3: 视觉 4c 切片余弦聚类与离群自检")
     p_gv.add_argument("--ws", required=True)
     p_gv.add_argument("--max-per-char", type=int, default=10)
     p_gv.add_argument("--workers", type=int, default=12)
@@ -66,19 +66,19 @@ def main(argv: list[str] | None = None) -> int:
     p_gv.add_argument("--out-tsv")
     p_gv.add_argument("--out-json")
 
-    p_rd = sub.add_parser("ref-diff", help="4e-4: 4d 独立参校本逐卷对齐")
+    p_rd = sub.add_parser("ref-diff", help="4f-4: 4d 独立参校本逐卷对齐")
     p_rd.add_argument("--bt-default", required=True)
     p_rd.add_argument("--ref-dir", required=True)
     p_rd.add_argument("--rare-max-freq", type=int, default=3)
     p_rd.add_argument("--out-tsv")
     p_rd.add_argument("--out-json")
 
-    p_im = sub.add_parser("index-meta", help="4e-5: book-text default/index.json 元数据出口核查")
+    p_im = sub.add_parser("index-meta", help="4f-5: book-text default/index.json 元数据出口核查")
     p_im.add_argument("--bt-default", required=True)
     p_im.add_argument("--out-tsv")
     p_im.add_argument("--out-json")
 
-    p_cg = sub.add_parser("check-gates", help="汇总各项 JSON 指标并评估 4e 出口门禁")
+    p_cg = sub.add_parser("check-gates", help="汇总各项 JSON 指标并评估 4f 出口门禁")
     p_cg.add_argument("--seg-defect")
     p_cg.add_argument("--glyph-u")
     p_cg.add_argument("--visual")
