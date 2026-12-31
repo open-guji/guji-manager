@@ -229,7 +229,7 @@ def delete_book(conn, ws: str, books: list[str] | None = None, *, keep_feedback:
         if keep_feedback and t == "pending_items":
             cur = conn.execute('DELETE FROM pending_items WHERE ws = ? AND item_id NOT IN (SELECT id FROM _keep_items)', [ws])
         elif keep_feedback and t == "text_decision":
-            cur = conn.execute("DELETE FROM text_decision WHERE ws = ? AND level <> 'reader' AND NOT (confirmed = 1 AND consumed = 0) AND (item IS NULL OR item NOT IN (SELECT id FROM _keep_items))", [ws])
+            cur = conn.execute("DELETE FROM text_decision WHERE ws = ? AND level <> 'reader' AND NOT COALESCE(confirmed = 1 AND consumed = 0, 0) AND (item IS NULL OR item NOT IN (SELECT id FROM _keep_items))", [ws])
         else:
             cur = conn.execute(f'DELETE FROM "{t}" WHERE ws = ?', [ws])
         n[t] = cur.rowcount
