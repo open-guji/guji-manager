@@ -4,6 +4,12 @@
 
 ## [Unreleased]
 
+## [0.8.230] - 2026-12-31
+
+> 发版说明：按新总流程 GM1–GM6 改步骤说明和文档，并有不兼容改名（不留兼容）：`python -m guji_manager.qc4e` 改 `qc4f`、删 `tools/开书/出v01.py`、`round-check` 汇总的「2e」改「2d」。收单、land-web 和跑管线的行为不变。
+
+- PATCH（12-30，GM，用户定总流程 GM1–GM6，不留兼容）：**不兼容改动**：`python -m guji_manager.qc4e` 改为 `guji_manager.qc4f`，指标键 `…ALL.QC4E.*` 改 `…ALL.QC4F.*`；删 `tools/开书/出v01.py`（用 `guji text launch prepare`）；`round-check` 汇总字段 `pass_2e`、列「2e」改 `pass_2d`、「2d」。文档目录 `doc/4-反馈迭代` 改 `doc/4-迭代`，Wiki 页「第四步-反馈迭代」改「第四步-迭代」，删 `wiki/自动化流程/出v0.1.md`；步骤说明按新流程改写（2b–2d AI 驱动、3d 验收出 v0.1、GM6 用户反馈）。
+
 ## [0.8.229] - 2026-12-31
 
 > 发版说明：判停闸以前数不到「第一次进库的新字」，这版起 2d 出口和 3d 出 v0.1 会为此停下（退出码 2），先把新字看过入库；`--allow-first-entry` 仍可放行。收单、land-web 行为不变。
