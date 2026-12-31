@@ -12,6 +12,7 @@ GUARDED = {"ops/renumber.py", "u_web_backfill.py"}      # u_web_backfill 的写�
 # 不过写库锁，理由写明（锁只管全唐文、殿本的书文／裁定／待审；下列写的是别的表）
 EXEMPT = {
     "datastore/importer.py": "db push/sync 的写入内核；锁在入口 cli_db._write_lock_guard",
+    "cli_db.py": "git-register 只写 db_meta 的 git_ws 登记行，且先过 _write_lock_guard",
     "datastore/backup.py": "备份只读源库、写 R2",
     "datastore/branchcopy.py": "写实验分支，不写正式库",
     "bench/publish.py": "写 bench 结果表",
