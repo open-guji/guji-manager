@@ -31,7 +31,7 @@
 | 3b 标点 | 在 3a 定字后的 staging 上标点，每个点号记 `(anchor, mark, pos)`＋`u`，书名号、引号成对 | [步骤](../../wiki/文意与知识/标点与专名-步骤.md)、[验收标准](验收标准.md) | `guji text punct sample／record／check`、book-text `local_check.py` |
 | 3b 殿本与维基分歧 | 殿本参校（4d）里我方标点与维基文库的分歧，剩余待判按规则自动判（Y 改、N 我方是、查证、留人） | [殿本标点分歧自动判口径](../../wiki/文意与知识/殿本标点分歧自动判口径.md) | `tools/dianjiao/punct_autojudge.py`（只判不改，改由 ZM 落） |
 | 3c 专名 | 人名、书名、官名、地名、朝代年号等，匹配中心库实体 | [步骤](../../wiki/文意与知识/标点与专名-步骤.md) | `guji text entity sample／record／check`、book-index 实体库 |
-| 3d 出 v0.1 与上网 | 复过判停与 AI／`pair_clf`／人裁闸；校验并一次性把 `char`/`cord`/`norm`＋`punct`＋`entity` 落 `book-text` 0.1.0（特殊书可 `--skip-punct-entity`）；首次 `land` 开精简待审卡（自带 `ai_notes`、`sent`）上网 | [出v0.1与导入book-text](出v0.1与导入book-text.md)、[Wiki 出v0.1](../../wiki/文意与知识/出v0.1.md) | `guji text launch prepare`、`guji pipeline close-check --tier rough`、`guji feedback land`；脚本 `tools/开书/出v01.py` |
+| 3d 出 v0.1 与上网 | 复过判停与 AI／`pair_clf`／人裁闸；校验并一次性把 `char`/`cord`/`norm`＋`punct`＋`entity` 落 `book-text` 0.1.0（特殊书可 `--skip-punct-entity`）；首次 `land` 开精简待审卡（自带 `ai_notes`、`sent`）上网 | [出v0.1与导入book-text](出v0.1与导入book-text.md)、[Wiki 3d 出 v0.1](../../wiki/文意与知识/3d-出v0.1.md) | `guji text launch prepare`、`guji pipeline close-check --tier rough`、`guji feedback land` |
 | 3a 与 3b、3c 的先后 | 默认 **3a 先行定字重放再做 3b/3c**（减少标点重投影）；特殊情况可同遍 | [合并判定](../../wiki/文意与知识/文意判字标点专名合并判定.md) 第九节 | — |
 
 ## ai_notes：归属与字段（Book 12-03 定）
