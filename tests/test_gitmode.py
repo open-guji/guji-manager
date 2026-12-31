@@ -79,3 +79,22 @@ def test_migrate_from_data_dir(tmp_path):
     assert gitmode.is_git_mode(ws)
     with pytest.raises(gitmode.GitModeError):
         gitmode.migrate_from_data_dir(ws, d)
+
+
+def test_migrate_unignores_glyph_store_and_push_skips_ignored(tmp_path):
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    _run("git", "init", "-q", "-b", "main", cwd=ws)
+    (ws / "workspace.yaml").write_text("id: t3\n")
+    (ws / ".gitignore").write_text("output/\ncache/\n")
+    d = tmp_path / "data"
+    (d / "output/glyph_store").mkdir(parents=True)
+    (d / "output/glyph_store/g.jsonl").write_text("{}\n")
+    gitmode.migrate_from_data_dir(ws, d)
+    assert "!output/glyph_store/" in (ws / ".gitignore").read_text()
+    r = subprocess.run(["git", "-C", str(ws), "check-ignore", "-q", "output/glyph_store/g.jsonl"])
+    assert r.returncode == 1
+    (ws / "output/other").mkdir()
+    (ws / "output/other/x").write_text("x")
+    r = subprocess.run(["git", "-C", str(ws), "check-ignore", "-q", "output/other/x"])
+    assert r.returncode == 0

@@ -53,7 +53,16 @@ def _git(ws_dir: Path, *args: str, check: bool = True, timeout: int = 900) -> su
 
 
 def _scope_args(ws_dir: Path) -> list[str]:
-    return [p.rstrip("/") for p in DATA_SCOPE if (Path(ws_dir) / p.rstrip("/")).exists()]
+    out = []
+    for p in DATA_SCOPE:
+        rel = p.rstrip("/")
+        if not (Path(ws_dir) / rel).exists():
+            continue
+        # 整条路径被 .gitignore 挡住的跳过（旧书仓的 .gitignore 有 `output/`），免得 git add 报错
+        if subprocess.run(["git", "-C", str(ws_dir), "check-ignore", "-q", rel], capture_output=True).returncode == 0:
+            continue
+        out.append(rel)
+    return out
 
 
 def _oversize(ws_dir: Path) -> list[tuple[str, int]]:
@@ -160,6 +169,12 @@ def migrate_from_data_dir(ws_dir: Path, data_dir: Path, *, exclude: tuple[str, .
                 raise GitModeError(f"复制后核对不一致：{rel}")
             n += 1
             size += p.stat().st_size
+    gi = ws_dir / ".gitignore"
+    if gi.is_file():  # 旧书仓忽略整个 output/，字形库账本在 output/glyph_store/，要让它进 git
+        t = gi.read_text(encoding="utf-8")
+        if re.search(r"^output/\s*$", t, re.M):
+            t = re.sub(r"^output/\s*$", "output/*\n!output/glyph_store/", t, flags=re.M)
+            gi.write_text(t, encoding="utf-8")
     marker = ws_dir / ".central.json"
     if marker.exists():
         marker.unlink()
