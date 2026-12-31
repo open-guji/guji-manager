@@ -132,7 +132,7 @@ def add_parser(sub) -> None:
     au.add_argument("--products", default="", help="产物根（缺省取 GUJI 的 products 根；候选包先 guji products pack fetch --to <根>）")
     au.add_argument("--images", default="", help="原图根（<根>/<册>/<页>.png；缺省 <工作区>/data_full）")
     au.add_argument("--pages", default="", help="只查这些页")
-    au.add_argument("--scanners", default="", help="逗号分隔，缺省全部：tail_overrun,unboxed,all_cut,wide_col,seam,t3,premain,cellq")
+    au.add_argument("--scanners", default="", help="逗号分隔，缺省全部：tail_overrun,unboxed,straddle,all_cut,wide_col,seam,t3,premain,cellq")
     au.add_argument("--allow", default="", help="premain 放行清单 TSV（同 seg premain --allow）")
     au.add_argument("--out", default="", help="报告目录（缺省 <工作区>/seg-audit/<UTC 时间>）：report.md、hits.tsv、summary.json、overlay/")
     au.add_argument("--overlays", type=int, default=40, help="最多出几张叠框图（P0 优先；0＝不出）")
