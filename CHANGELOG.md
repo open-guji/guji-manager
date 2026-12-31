@@ -4,6 +4,12 @@
 
 ## [Unreleased]
 
+## [0.8.233] - 2026-12-31
+
+> 发版说明：只改收单用的处理版本 CV_TAG（v0.12.44 → v0.12.55），从 v0.8.232 起 cherry-pick；dev 上的 git 模式（MINOR）不在本版。书文落字结果与 0.12.44 干跑无差异。
+
+- PATCH（12-31，GM）：收单 `collect-all.yml` 的 `CV_TAG` 升 v0.12.55。中心库史記 `glyph_instances` 带了 `u`（import 23061），0.12.44 没有这一列，冷缓存拉库报 `table instances has no column named u`。退路：改回 v0.12.44。
+
 ## [0.8.232] - 2026-12-31
 
 > 发版说明：只带两处归档书跳过的补丁（从 v0.8.231 起 cherry-pick）；dev 上的 git 模式（MINOR）不在本版。收单、落字行为不变；GM3 夜跑和监控不再跑整本归档的书。
