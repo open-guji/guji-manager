@@ -40,6 +40,15 @@ def test_falls_back_to_src_before_switch(monkeypatch):
     assert wc.changes_since(Old(), "ws1", 5, limit=1) == 3
 
 
+def test_fake_source_without_token_not_probed():
+    """测试里的假数据源没有令牌：不去连库（原先 d1conn 缺令牌抛 SystemExit，漏过 except Exception）。"""
+    class Fake:
+        def changes_since(self, ws, rev, limit=1):
+            return 2
+    assert wc.per_ws_source(Fake()) is None
+    assert wc.changes_since(Fake(), "ws1", 5) == 2
+
+
 def test_direct_conn_untouched(monkeypatch):
     monkeypatch.setattr(wc, "per_ws_source", lambda src: (_ for _ in ()).throw(AssertionError("不该探测")))
     assert wc.changes_since(_Direct(), "ws1", 5) == 7

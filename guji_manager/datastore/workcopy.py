@@ -613,8 +613,8 @@ INCR_MAX_FILES = 400
 def per_ws_source(src):
     """库已切到 changes 分表时，返回能读分表的 ``SqlSource``（经 manager 自己的连接，带 x-guji-client 头）；
     没切（旧单表）或 ``src`` 不是 Worker 数据源返回 None，调用方照旧走 ``src.rows("changes", …)``。"""
-    if hasattr(src, "conn"):
-        return None
+    if hasattr(src, "conn") or not getattr(src, "token", None) or not hasattr(src, "__dict__"):
+        return None                                        # 直连库、测试里的假数据源（没令牌）不探测
     cache = src.__dict__.setdefault("_per_ws_src", [])
     if not cache:
         got = None
@@ -625,18 +625,19 @@ def per_ws_source(src):
                                                   token=getattr(src, "token", None)), getattr(src, "branch", "main"))
             if conn.changes_per_ws():
                 got = SqlSource(conn, conn.branch)
-        except Exception:                                  # noqa: BLE001 —— 探测失败当旧模式，老路径自己会报错
+        except (Exception, SystemExit):                    # noqa: BLE001 —— 探测失败（含缺令牌的 SystemExit）当旧模式，老路径自己会报错
             got = None
         cache.append(got)
     return cache[0]
 
 
-def changes_since(src, ws: str, rev: int, limit: int = 1) -> int:
+def changes_since(src, ws: str, rev: int, limit: int | None = None) -> int:
     """``src.changes_since`` 的分表兼容版：库已切到 changes 分表时经 ``per_ws_source``（带 x-guji-client 头、基线早于切换点当作有改动），
     否则照旧走 ``src``。cv 自带的数据源客户端不带版本头，分表后直接问 /v1/tables/changes 会被 Worker 回 426（12-30 重跑单 prep 全挂）。"""
+    kw = {} if limit is None else {"limit": limit}
     if hasattr(src, "conn"):
-        return src.changes_since(ws, rev, limit=limit)
-    return (per_ws_source(src) or src).changes_since(ws, rev, limit=limit)
+        return src.changes_since(ws, rev, **kw)
+    return (per_ws_source(src) or src).changes_since(ws, rev, **kw)
 
 
 def _change_rows(src, ws: str, rev: int, cap: int) -> list[dict]:
