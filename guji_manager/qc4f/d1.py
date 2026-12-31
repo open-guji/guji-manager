@@ -34,6 +34,28 @@ def _assert_read_only_sql(sql: str) -> None:
         raise ValueError("qc4f D1 客户端严格只读：仅允许 SELECT / WITH 查询")
 
 
+def _normalize_rows(data: dict[str, Any]) -> list[dict[str, Any]]:
+    """兼容 `/v1/sql` 的 `columns + rows` 二维数组返回与字典行返回。"""
+    rows: Any = []
+    cols: Any = None
+    if "rows" in data and isinstance(data["rows"], list):
+        rows = data["rows"]
+        cols = data.get("columns")
+    else:
+        results = data.get("results") or []
+        if results and isinstance(results, list) and isinstance(results[0], dict):
+            first = results[0]
+            rows = first.get("rows") or first.get("results") or []
+            cols = first.get("columns")
+    if not rows:
+        return []
+    if isinstance(rows[0], dict):
+        return rows
+    if isinstance(cols, list) and cols:
+        return [dict(zip(cols, r)) for r in rows]
+    return rows
+
+
 def query_sql(
     sql: str,
     params: list[Any] | None = None,
@@ -78,9 +100,4 @@ def query_sql(
     else:
         raise RuntimeError(f"D1 请求失败 ({src}): {last_err}")
 
-    if "rows" in data and isinstance(data["rows"], list):
-        return data["rows"]
-    results = data.get("results") or []
-    if results and isinstance(results, list) and isinstance(results[0], dict):
-        return results[0].get("rows") or results[0].get("results") or []
-    return []
+    return _normalize_rows(data)

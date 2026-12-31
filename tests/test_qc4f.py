@@ -205,6 +205,136 @@ class TestQc4eMetaAndGates(unittest.TestCase):
             with self.assertRaises(ValueError):
                 _assert_read_only_sql(bad)
 
+    def test_d1_normalize_rows(self) -> None:
+        from guji_manager.qc4f.d1 import _normalize_rows
+
+        arr_resp = {"columns": ["ws", "cnt"], "rows": [["988g3f0wsu", 42]]}
+        self.assertEqual(_normalize_rows(arr_resp), [{"ws": "988g3f0wsu", "cnt": 42}])
+        dict_resp = {"rows": [{"ws": "988g3f0wsu", "cnt": 42}]}
+        self.assertEqual(_normalize_rows(dict_resp), [{"ws": "988g3f0wsu", "cnt": 42}])
+        nested_resp = {"results": [{"columns": ["a"], "rows": [[1]]}]}
+        self.assertEqual(_normalize_rows(nested_resp), [{"a": 1}])
+        self.assertEqual(_normalize_rows({"columns": ["a"], "rows": []}), [])
+
+    def test_v06_char_cord_and_4seg_key(self) -> None:
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import patch
+
+        from guji_manager.qc4f.glyph_u_audit import fetch_active_glyph_instances
+        from guji_manager.qc4f.glyph_visual_audit import run_visual_4c_audit
+        from guji_manager.qc4f.ref_diff_audit import run_ref_diff_audit
+        from guji_manager.qc4f.seg_defect_audit import (
+            _iter_char_cells,
+            _iter_cord_boxes,
+            run_seg_defect_audit,
+        )
+
+        char_v06 = {
+            "pages": [
+                {
+                    "page": 2,
+                    "columns": [
+                        {
+                            "col": 1,
+                            "cells": [
+                                {"a": "2:1:1", "c": "欽", "u": 1},
+                                {"a": "2:1:2", "c": "□", "u": 2},
+                                {"a": "2:1:3", "c": "定", "u": 3},
+                            ],
+                        }
+                    ],
+                }
+            ]
+        }
+        cord_v06 = {
+            "pages": [
+                {
+                    "page": 2,
+                    "columns": [{"col": 1, "kind": "body", "box": [0, 0, 100, 100]}],
+                    "cells": [{"a": "2:1:1", "box": [1501, 95, 171, 124]}],
+                }
+            ]
+        }
+        self.assertEqual(
+            list(_iter_char_cells(char_v06)),
+            [("2:1:1", "1", "欽"), ("2:1:2", "2", "□"), ("2:1:3", "3", "定")],
+        )
+        self.assertEqual(_iter_cord_boxes(cord_v06), {"2:1:1": [1501, 95, 171, 124]})
+
+        # 4-segment cell_key (vol:page:col:idx) matches 3-segment bt by_key without false KEY_MOVED
+        rows, metrics = audit_seg_defect_rows(
+            [{"vol": "01", "cell_key": "01:2:1:1", "u": "1", "value": "欽", "updated_at": "2026-12-30"}],
+            {"01": ({"by_u": {"1": ("2:1:1", "欽")}, "by_key": {"2:1:1": "欽"}}, {"2:1:1": [1501, 95, 171, 124]})},
+        )
+        self.assertEqual(rows[0].status, "FOUND_CHAR_MATCH")
+        self.assertEqual(metrics["key_moved_cnt"], 0)
+        self.assertEqual(metrics["geom_flagged_cnt"], 1)  # WIDE(171)
+
+        # ref-diff resolves 3-digit zero-padded reference files (001.md) and v0.6 list char.json
+        with tempfile.TemporaryDirectory() as td:
+            bt_dir = Path(td) / "default"
+            ref_dir = Path(td) / "wyg-cd"
+            bt_dir.mkdir()
+            ref_dir.mkdir()
+            (bt_dir / "01.char.json").write_text(
+                json.dumps(
+                    {
+                        "pages": [
+                            {
+                                "page": 1,
+                                "columns": [
+                                    {
+                                        "col": 1,
+                                        "cells": [
+                                            {"a": f"1:1:{i}", "c": ch, "u": i}
+                                            for i, ch in enumerate("史記□五帝本紀", 1)
+                                        ],
+                                    }
+                                ],
+                            }
+                        ]
+                    },
+                    ensure_ascii=False,
+                ),
+                encoding="utf-8",
+            )
+            (ref_dir / "001.md").write_text("史記卷五帝本紀", encoding="utf-8")
+            selected, rd_metrics = run_ref_diff_audit(bt_dir, ref_dir)
+            self.assertEqual(rd_metrics["vols_compared"], 1)
+            self.assertEqual(rd_metrics["lacuna_recover_cnt"], 1)
+            self.assertEqual(selected[0]["ref_char"], "卷")
+
+        # Verify D1 SQL fixes use real column names and ws-scoped JOINs
+        captured: list[str] = []
+
+        def fake_query(sql: str, params=None, **kwargs):
+            captured.append(sql)
+            return []
+
+        with patch("guji_manager.qc4f.glyph_u_audit.query_sql", side_effect=fake_query):
+            fetch_active_glyph_instances("988g3f0wsu")
+        self.assertIn("gi.patch_sha", captured[-1])
+        self.assertNotIn("patch_sha256", captured[-1])
+        self.assertIn("ga.ws = gi.ws", captured[-1])
+        self.assertIn("ge.ws = gi.ws", captured[-1])
+
+        with patch("guji_manager.qc4f.seg_defect_audit.query_sql", side_effect=fake_query):
+            run_seg_defect_audit("988g3f0wsu", Path("/nonexistent"))
+        self.assertIn("book AS vol", captured[-1])
+        self.assertIn("ts AS updated_at", captured[-1])
+
+        # Verify visual 4c picks up patch_sha (not only patch_sha256)
+        with patch("guji_manager.qc4f.glyph_visual_audit._fetch_and_vectorize", return_value=[1.0, 0.0]) as m_fetch:
+            run_visual_4c_audit(
+                [
+                    {"instance_id": "v2:01:1:1:1", "label": "易", "patch_sha": "abc1"},
+                    {"instance_id": "v2:01:1:1:2", "label": "易", "patch_sha": "abc2"},
+                ],
+                workers=1,
+            )
+            self.assertEqual(m_fetch.call_count, 2)
+
 
 if __name__ == "__main__":
     unittest.main()
