@@ -1,4 +1,5 @@
 """整本归档（12-30）：导出→读回核对→删→恢复，行数与哈希一致；归档被改坏要拒恢复；两本书互不牵连。"""
+import json
 import sqlite3
 from pathlib import Path
 
@@ -75,3 +76,18 @@ def test_keep_feedback(tmp_path):
     assert con.execute("select count(*) from web_inbox where book='b'").fetchone()[0] == 2
     assert con.execute("select count(*) from pending_live where ws='w1'").fetchone()[0] == 1
     assert set(ba.restore_book(con, store, "a").values()) == {"ok"}
+
+
+def test_backup_to_repo(tmp_path):
+    """导出后备份进书仓：文件、manifest、README 在 archive/central-db-<日期>/，哈希核对，提交一次。"""
+    import subprocess
+    con, exp, repo = _db(), tmp_path / "exp", tmp_path / "repo"
+    ba.export_book(con, "w1", ba.DirStore(str(exp)), "", books=["b"])
+    repo.mkdir()
+    for a in (["init", "-q"], ["config", "user.email", "t@t"], ["config", "user.name", "t"], ["commit", "-q", "--allow-empty", "-m", "init"]):
+        subprocess.run(["git", "-C", str(repo), *a], check=True)
+    r = ba.backup_to_repo(str(exp), str(repo), date="20261231")
+    d = repo / "archive" / "central-db-20261231"
+    assert r["commit"] and not r["pushed"] and (d / "pending_items.jsonl.gz").exists() and (d / "README.md").exists()
+    assert "glyph_instances" not in json.loads((d / "manifest.json").read_text())
+    assert ba.backup_to_repo(str(exp), str(repo), date="20261231")["commit"] is None   # 重复跑不再提交

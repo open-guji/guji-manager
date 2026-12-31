@@ -474,7 +474,10 @@ def _archive_book_cmd(args) -> dict:
     bad = {t: v for t, v in ba.verify_archive(store, "").items() if v != "ok"}
     if bad:
         raise SystemExit(f"导出读回核对不符：{bad}")
-    return {"ws": args.ws[0], "rows": {t: m["rows"] for t, m in man.items() if t != "_meta"}, "verified": True, "deleted": False}
+    res = {"ws": args.ws[0], "rows": {t: m["rows"] for t, m in man.items() if t != "_meta"}, "verified": True, "deleted": False}
+    if getattr(args, "repo_dir", None):   # 自动备份进书仓（待审、决定、裁定类表放 archive/central-db-<日期>/，核对哈希后提交，--repo-push 再推）
+        res["repo_backup"] = ba.backup_to_repo(args.args[0], args.repo_dir, push=bool(getattr(args, "repo_push", False)))
+    return res
 
 
 def cmd_db(args) -> None:
@@ -785,6 +788,8 @@ def add_parser(sub) -> None:
                    help="branch create：从 main 复制哪些工作区到新分支（可多次，一次带齐；-w 的工作区自动带上；只读借的库——借字形库、corpus-base、"
                         "PUA 码表、配置组——不用复制，分支里没有时自动读 main；"
                         "已建好的分支不补复制，要加工作区就删了重开）；history／verify：查哪个工作区")
+    p.add_argument("--repo-dir", default=None, help="archive-book：书仓本地目录；导出后把待审、决定、裁定类表放进 archive/central-db-<日期>/ 并提交")
+    p.add_argument("--repo-push", action="store_true", help="archive-book：配 --repo-dir，提交后推到书仓远端并核对远端提交")
     p.add_argument("--tables", default=None,
                    help="history：查哪几张表的改动，逗号分隔（缺省 files,source_files；逐行表如 events 也可）")
     p.add_argument("--limit", type=int, default=200, help="history：每个文件最多列几条（新的在前）")

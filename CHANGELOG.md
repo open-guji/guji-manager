@@ -4,6 +4,10 @@
 
 ## [Unreleased]
 
+## [0.8.227] - 2026-12-31
+
+- PATCH（12-31，Admin）：`guji db archive-book` 加 `--repo-dir <书仓目录>` 与 `--repo-push`：导出后自动把待审、决定、裁定、作废、事件五类表放进书仓 `archive/central-db-<日期>/`（附 manifest、README），核对哈希后提交，`--repo-push` 再推送并核对远端提交（用户 12-31 要求，整本归档原则见 `doc/数据库/整本归档.md`）。
+
 ## [0.8.226] - 2026-12-31
 
 > 发版说明：2d 出口判停闸（`guji text launch prepare --gate-only`）多查两项，缺切分硬闸证据或没挂按对分类器的册会退出码 2；要先补证据，或带理由越过。执行机收单、land-web 行为没有变化。
