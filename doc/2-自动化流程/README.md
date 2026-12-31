@@ -38,7 +38,7 @@
 
 ## 出口
 
-2d 判停：本批判停三问都是「是」（`algo == 0`、`first_entry == 0`，`guji text launch prepare --gate-only` 通过），标 ★main、字格身份账 `u` 入账并推中心库，交第三步 3a–3d。不落 book-text、不向网站开待审。自动放行错放目标 0。
+2d 判停：本批判停三问都是「是」（`algo == 0`、`first_entry == 0`，`guji text launch prepare --gate-only` 通过）。闸里另查两项，缺了判停：2b 本册有切分硬闸证据、复核通过、量的就是这次的包（`guji pipeline seg hardgate`；越过给 `--allow-no-hardgate 理由`），2d 生效配置挂了按对分类器（`glyph_match.stages.pair.model`；确实不做给 `--allow-no-pair 理由`）。过闸后标 ★main、字格身份账 `u` 入账并推中心库，交第三步 3a–3d。不落 book-text、不向网站开待审。自动放行错放目标 0。
 
 ## 初期人多、后期人少
 

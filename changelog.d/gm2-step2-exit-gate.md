@@ -1,0 +1,1 @@
+- PATCH（12-31，GM）：2d 出口判停闸（`guji text launch prepare --gate-only`）另查两项，缺了退出码 2：本册切分硬闸证据通过且量的是本次的包；生效配置挂了按对分类器。越过给 `--allow-no-hardgate`／`--allow-no-pair 理由`。3d 出 v0.1（不带 `--gate-only`）不变。
