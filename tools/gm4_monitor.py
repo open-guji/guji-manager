@@ -1049,7 +1049,10 @@ def write_registry_gate():
                 "WHERE s.sha256 IS NOT b.row_sha GROUP BY b.ws")
         if not bad:
             emit("books_unregistered", 0, "files", dim={"ws": "ALL"}, n=total, warn=1, alarm=1)
+        from guji_manager.datastore import archived      # 整本归档的书只删了登记行、books 行还在，不算对不上
         for r in bad:
+            if r["ws"] in archived.load():
+                continue
             emit("books_unregistered", r["n"], "files", dim={"ws": r["ws"]}, n=total, warn=1, alarm=1)
     except Exception as e:  # noqa: BLE001
         emit("books_unregistered", None, "files", dim={"ws": "ALL", "why": f"读不到：{str(e)[:80]}"})
