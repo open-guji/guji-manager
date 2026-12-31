@@ -208,7 +208,7 @@ def run_visual_4c_audit(
         else:
             picked = lst
         for inst in picked:
-            sha = str(inst.get("patch_sha256") or "").strip()
+            sha = str(inst.get("patch_sha") or inst.get("patch_sha256") or "").strip()
             if sha:
                 tasks.append((ch, str(inst.get("instance_id") or ""), sha))
 
