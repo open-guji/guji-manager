@@ -14,11 +14,21 @@ _CJK_RE = re.compile(r"[\u3400-\u9fff\u20000-\u323af□〓▣]")
 
 
 def _extract_stream_from_char_json(char_data: dict[str, Any]) -> tuple[list[str], list[tuple[str, str | None]]]:
-    """从 `book-text` `*.char.json` 提取纯字符流与对应的 `(cell_key, u)`。"""
+    """从 `book-text` `*.char.json` 提取纯字符流与对应的 `(cell_key, u)`（兼容 dict 与 v0.6 list）。"""
     chars: list[str] = []
     meta: list[tuple[str, str | None]] = []
     pages = char_data.get("pages") or {}
-    for page_id, page_obj in pages.items():
+    if isinstance(pages, dict):
+        page_iter = list(pages.items())
+    elif isinstance(pages, list):
+        page_iter = [
+            (str(p.get("page") if p.get("page") is not None else p.get("id") or i), p)
+            for i, p in enumerate(pages, 1)
+            if isinstance(p, dict)
+        ]
+    else:
+        return chars, meta
+    for page_id, page_obj in page_iter:
         cols = page_obj.get("cols") or page_obj.get("columns") or {}
         if isinstance(cols, dict):
             for col_id, col_obj in cols.items():
@@ -27,9 +37,23 @@ def _extract_stream_from_char_json(char_data: dict[str, Any]) -> tuple[list[str]
                     for idx, c in cells.items():
                         ch = (c.get("c") or c.get("char") or c.get("text") or "") if isinstance(c, dict) else str(c)
                         u = str(c["u"]) if isinstance(c, dict) and c.get("u") not in (None, "") else None
+                        key = str(c.get("a") or f"{page_id}:{col_id}:{idx}") if isinstance(c, dict) else f"{page_id}:{col_id}:{idx}"
                         if ch and _CJK_RE.fullmatch(ch[0]):
                             chars.append(ch[0])
-                            meta.append((f"{page_id}:{col_id}:{idx}", u))
+                            meta.append((key, u))
+        elif isinstance(cols, list):
+            for col_obj in cols:
+                col_id = col_obj.get("col") if col_obj.get("col") is not None else col_obj.get("id")
+                for pos, c in enumerate(col_obj.get("cells") or [], 1):
+                    if not isinstance(c, dict):
+                        continue
+                    ch = c.get("c") or c.get("char") or c.get("text") or ""
+                    u = str(c["u"]) if c.get("u") not in (None, "") else None
+                    idx = c.get("idx") if c.get("idx") is not None else (c.get("id") or pos)
+                    key = str(c.get("a") or f"{page_id}:{col_id}:{idx}")
+                    if ch and _CJK_RE.fullmatch(ch[0]):
+                        chars.append(ch[0])
+                        meta.append((key, u))
     return chars, meta
 
 
@@ -135,10 +159,19 @@ def run_ref_diff_audit(
 
     for cf in char_files:
         vol = cf.name.removesuffix(".char.json")
-        ref_path = ref_dir / f"{vol}.md"
-        if not ref_path.exists():
-            ref_path = ref_dir / f"{vol}.txt"
-        if not ref_path.exists():
+        cands_names = [vol]
+        if vol.isdigit():
+            cands_names.extend([f"{int(vol):03d}", f"{int(vol):02d}"])
+        ref_path = None
+        for stem in dict.fromkeys(cands_names):
+            for ext in (".md", ".txt"):
+                p = ref_dir / f"{stem}{ext}"
+                if p.exists():
+                    ref_path = p
+                    break
+            if ref_path is not None:
+                break
+        if ref_path is None:
             continue
         char_data = json.loads(cf.read_text(encoding="utf-8"))
         chars, meta = _extract_stream_from_char_json(char_data)

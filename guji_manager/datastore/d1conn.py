@@ -320,6 +320,10 @@ class HttpBackend:
         return True
 
     def read(self, sql, params):
+        from . import gitmode          # git 模式的书：身份账等读书仓文件（书仓为真源，12-31）
+        local = gitmode.local_read(sql, params)
+        if local is not None:
+            return local
         def fetch(q):
             j = self._post({"query": {"sql": q, "params": params or []}}, retry=True)
             return j.get("columns") or [], [tuple(r) for r in j["rows"]]

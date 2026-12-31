@@ -1,0 +1,318 @@
+"""书仓为真源的存储模式（git 模式，12-31 Sheldon 定：书仓为真源，D1 只留网站与跨书索引）。
+
+工作区 ``workspace.yaml`` 里有一行 ``storage: git`` 就是 git 模式：
+
+- 数据（books／feedback／review／config／corpus／output/glyph_store）直接放在工作区仓里，**不建** ``.central.json``，
+  走 core 的旧布局（路径函数见不到标记就指工作区根）；
+- ``guji db pull`` ＝ ``git pull --rebase``；``db push`` ＝ 提交数据目录的改动再 ``git push``（失败重试，
+  追加类文件各写入方写自己的分片文件，不会撞行）；``db sync`` ＝ 先 pull 再 push；
+- 网站要读写的表（pending_live、text_decision 读者票、web_inbox 等）仍在 D1，由 collect／land-web 照旧读写；
+- ``guji db to-git`` 把一个 D1 模式的工作区一次性迁成 git 模式（先拉全、逐文件核对字节、再改 yaml）。
+
+回退：``workspace.yaml`` 去掉 ``storage: git`` 即回 D1 模式（D1 里的旧行迁出后保留只读期，见方案文档）。
+"""
+
+from __future__ import annotations
+
+import os
+import re
+import shutil
+import subprocess
+import time
+from pathlib import Path
+
+
+#: 进书仓的数据范围（同 workcopy.SCOPE，字形库账本在 GS 之内）
+WS_YAML = "workspace.yaml"
+DATA_SCOPE = ("books/", "feedback/", "review/", "config/", "corpus/", "output/glyph_store/")  # 同 workcopy.SCOPE（不 import：d1conn 要用本模块）
+#: 单文件上限：GitHub 100MB 硬限，留余量；超了要拆分片
+MAX_FILE_BYTES = 90 * 1024 * 1024
+_STORAGE_RE = re.compile(r"^storage:\s*git\b", re.M)
+
+
+class GitModeError(RuntimeError):
+    pass
+
+
+def is_git_mode(ws_dir: Path | str | None) -> bool:
+    """``workspace.yaml`` 有 ``storage: git`` 一行（顶格）就是 git 模式。"""
+    if ws_dir is None:
+        return False
+    f = Path(ws_dir) / WS_YAML
+    try:
+        return bool(_STORAGE_RE.search(f.read_text(encoding="utf-8")))
+    except OSError:
+        return False
+
+
+def _git(ws_dir: Path, *args: str, check: bool = True, timeout: int = 900) -> subprocess.CompletedProcess:
+    ident = ["-c", "user.name=guji-manager", "-c", "user.email=guji-manager@users.noreply.github.com"]   # 变基要提交者身份（CI／新机器没配）
+    r = subprocess.run(["git", "-C", str(ws_dir), *ident, *args], capture_output=True, text=True, timeout=timeout)
+    if check and r.returncode != 0:
+        raise GitModeError(f"git {' '.join(args[:3])} 失败：{(r.stderr or r.stdout).strip()[:400]}")
+    return r
+
+
+def _scope_args(ws_dir: Path) -> list[str]:
+    out = []
+    for p in DATA_SCOPE:
+        rel = p.rstrip("/")
+        if not (Path(ws_dir) / rel).exists():
+            continue
+        # 整条路径被 .gitignore 挡住的跳过（旧书仓的 .gitignore 有 `output/`），免得 git add 报错
+        if subprocess.run(["git", "-C", str(ws_dir), "check-ignore", "-q", rel], capture_output=True).returncode == 0:
+            continue
+        out.append(rel)
+    return out
+
+
+def _oversize(ws_dir: Path) -> list[tuple[str, int]]:
+    out = []
+    for rel in _scope_args(ws_dir):
+        base = Path(ws_dir) / rel
+        files = [base] if base.is_file() else [p for p in base.rglob("*") if p.is_file()]
+        for p in files:
+            n = p.stat().st_size
+            if n > MAX_FILE_BYTES:
+                out.append((str(p.relative_to(ws_dir)), n))
+    return out
+
+
+def status(ws_dir: Path) -> dict:
+    ws_dir = Path(ws_dir)
+    dirty = [l for l in _git(ws_dir, "status", "--porcelain", "--", *(_scope_args(ws_dir) or ["."])).stdout.splitlines() if l.strip()]
+    head = _git(ws_dir, "rev-parse", "--short", "HEAD", check=False).stdout.strip()
+    return {"mode": "git", "head": head, "changed_files": len(dirty), "sample": dirty[:10]}
+
+
+def pull(ws_dir: Path) -> dict:
+    ws_dir = Path(ws_dir)
+    before = _git(ws_dir, "rev-parse", "HEAD", check=False).stdout.strip()
+    _git(ws_dir, "pull", "--rebase", "--autostash", "-q")
+    after = _git(ws_dir, "rev-parse", "HEAD").stdout.strip()
+    return {"mode": "git", "pulled": before != after, "head": after[:10]}
+
+
+def push(ws_dir: Path, *, dry_run: bool = False, message: str | None = None, retries: int = 4) -> dict:
+    ws_dir = Path(ws_dir)
+    big = _oversize(ws_dir)
+    if big:
+        raise GitModeError("单文件超过 90MB，GitHub 推不上去，请按册拆成分片：" + "；".join(f"{p}（{n >> 20}MB）" for p, n in big[:5]))
+    scope = _scope_args(ws_dir)
+    if not scope:
+        return {"mode": "git", "committed": False, "note": "没有数据目录"}
+    dirty = _git(ws_dir, "status", "--porcelain", "--", *scope).stdout.splitlines()
+    if dry_run:
+        return {"mode": "git", "dry_run": True, "changed_files": len(dirty), "sample": dirty[:10]}
+    committed = False
+    if dirty:
+        actor = os.environ.get("GUJI_ACTOR") or os.environ.get("USER") or "guji"
+        _git(ws_dir, "add", "-A", "--", *scope)
+        msg = message or f"db push（git 模式）：{len(dirty)} 个文件 · {actor} · {time.strftime('%Y-%m-%d %H:%M:%SZ', time.gmtime())}"
+        _git(ws_dir, "commit", "-q", "-m", msg)
+        committed = True
+    ahead = _git(ws_dir, "rev-list", "--count", "@{u}..HEAD", check=False).stdout.strip()
+    last = ""
+    for i in range(retries):
+        r = _git(ws_dir, "push", "-q", check=False)
+        if r.returncode == 0:
+            return {"mode": "git", "committed": committed, "pushed": True, "ahead_before": ahead, "head": _git(ws_dir, "rev-parse", "--short", "HEAD").stdout.strip()}
+        last = (r.stderr or r.stdout).strip()[:300]
+        # 被拒多半是别人先推了：变基后重推（追加类文件各写分片，变基不会冲突）
+        rb = _git(ws_dir, "pull", "--rebase", "--autostash", "-q", check=False)
+        if rb.returncode != 0:
+            _git(ws_dir, "rebase", "--abort", check=False)
+            raise GitModeError(f"变基冲突，请人工处理（同一文件被两边改了）：{(rb.stderr or rb.stdout).strip()[:300]}")
+        time.sleep(min(2 ** i, 8))
+    raise GitModeError(f"推送重试 {retries} 次仍失败：{last}")
+
+
+def sync(ws_dir: Path, *, dry_run: bool = False) -> dict:
+    res = {"pull": pull(ws_dir)}
+    res["push"] = push(ws_dir, dry_run=dry_run)
+    return res
+
+
+def _sha(p: Path) -> str:
+    import hashlib
+    h = hashlib.sha256()
+    with p.open("rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def migrate_from_data_dir(ws_dir: Path, data_dir: Path, *, exclude: tuple[str, ...] = ("feedback/lists/proofing/",)) -> dict:
+    """把已拉好的数据目录（D1 模式的本机副本）搬进工作区仓、逐文件核对字节，再在 workspace.yaml 写 ``storage: git``。
+
+    调用方先 ``db pull`` 拉全（含 --exclude 同一组前缀）；这里只搬、核对、改 yaml、不提交不推送。"""
+    ws_dir, data_dir = Path(ws_dir), Path(data_dir)
+    if not data_dir.is_dir():
+        raise GitModeError(f"数据目录不存在：{data_dir}")
+    if is_git_mode(ws_dir):
+        raise GitModeError("工作区已经是 git 模式")
+    n = size = 0
+    for top in DATA_SCOPE:
+        src = data_dir / top.rstrip("/")
+        if not src.exists():
+            continue
+        files = [src] if src.is_file() else [p for p in src.rglob("*") if p.is_file()]
+        for p in files:
+            rel = p.relative_to(data_dir).as_posix()
+            if any(rel.startswith(x) for x in exclude):
+                continue
+            dst = ws_dir / rel
+            if dst.exists() and _sha(dst) != _sha(p):
+                raise GitModeError(f"工作区里已有同名且内容不同的文件，不覆盖：{rel}")
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(p, dst)
+            if _sha(dst) != _sha(p):
+                raise GitModeError(f"复制后核对不一致：{rel}")
+            n += 1
+            size += p.stat().st_size
+    gi = ws_dir / ".gitignore"
+    if gi.is_file():  # 旧书仓忽略整个 output/，字形库账本在 output/glyph_store/，要让它进 git
+        t = gi.read_text(encoding="utf-8")
+        if re.search(r"^output/\s*$", t, re.M):
+            t = re.sub(r"^output/\s*$", "output/*\n!output/glyph_store/", t, flags=re.M)
+            gi.write_text(t, encoding="utf-8")
+    marker = ws_dir / ".central.json"
+    if marker.exists():
+        marker.unlink()
+    y = ws_dir / WS_YAML
+    text = y.read_text(encoding="utf-8")
+    y.write_text(text.rstrip("\n") + "\nstorage: git   # 书仓为真源（12-31）；去掉这行回 D1 模式\n", encoding="utf-8")
+    return {"mode": "git", "files": n, "bytes": size}
+
+
+# ---- git 模式下的读口：身份账（uid_ledger）、整文件登记（source_files）读书仓文件，不连 D1 ----
+_ID_RE = re.compile(r"^id:\s*['\"]?([A-Za-z0-9._-]+)", re.M)
+_LOCAL_TABLES = {"uid_ledger", "source_files"}
+_MEM: dict = {}
+
+
+def _repo_and_ws() -> tuple[Path, str] | None:
+    w = os.environ.get("GUJI_WORKSPACE")
+    if not w or not is_git_mode(w):
+        return None
+    try:
+        m = _ID_RE.search((Path(w) / WS_YAML).read_text(encoding="utf-8"))
+    except OSError:
+        return None
+    return (Path(w), m.group(1)) if m else None
+
+
+def _load_mem(repo: Path, ws: str):
+    """把 feedback/uid/*.jsonl 装进内存 SQLite（uid_ledger、source_files 两张表，列同 D1）；文件没变就复用。"""
+    import hashlib
+    import json
+    import sqlite3
+    d = repo / "feedback" / "uid"
+    files = sorted(d.glob("*.jsonl")) if d.is_dir() else []
+    key = (str(repo), tuple((f.name, f.stat().st_mtime_ns, f.stat().st_size) for f in files))
+    hit = _MEM.get("k")
+    if hit and hit[0] == key:
+        return hit[1]
+    db = sqlite3.connect(":memory:")
+    db.execute("CREATE TABLE uid_ledger (ws TEXT, src_path TEXT, id TEXT, src_line INT, book TEXT, ts TEXT, raw TEXT,"
+               " rev INT, row_sha TEXT, ingested_at TEXT, page INT, cells_sha TEXT, PRIMARY KEY (src_path, id))")
+    db.execute("CREATE TABLE source_files (ws TEXT, src_path TEXT, tbl TEXT, sha256 TEXT, bytes INT, n_lines INT, final_newline INT,"
+               " PRIMARY KEY (ws, src_path))")
+    for f in files:
+        rel = f"feedback/uid/{f.name}"
+        data = f.read_bytes()
+        lines = data.decode("utf-8").split("\n")
+        if lines and lines[-1] == "":
+            lines.pop()
+        rows = []
+        for i, raw in enumerate(lines, 1):
+            if not raw.strip():
+                continue
+            try:
+                j = json.loads(raw)
+            except ValueError:
+                continue
+            if not isinstance(j, dict):
+                continue
+            rows.append((ws, rel, j.get("id"), i, j.get("book") or f.stem, j.get("ts"), raw, 0,
+                         hashlib.sha256(raw.encode()).hexdigest(), None, j.get("page"), j.get("cells_sha")))
+        db.executemany("INSERT OR REPLACE INTO uid_ledger VALUES (?,?,?,?,?,?,?,?,?,?,?,?)", rows)
+        db.execute("INSERT OR REPLACE INTO source_files VALUES (?,?,?,?,?,?,?)",
+                   (ws, rel, "uid_ledger", hashlib.sha256(data).hexdigest(), len(data), len(lines), int(data.endswith(b"\n"))))
+    _MEM["k"] = (key, db)
+    return db
+
+
+def local_read(sql: str, params) -> tuple[list, list] | None:
+    """git 模式的书：只碰 uid_ledger／source_files 且第一个参数是本书工作区号的读语句，改读书仓文件。
+    不是这类语句返回 None，调用方照旧连 D1。"""
+    if "uid_ledger" not in sql and "feedback/uid" not in sql:
+        return None
+    rw = _repo_and_ws()
+    if rw is None or not params or params[0] != rw[1]:
+        return None
+    tables = {t.lower() for t in re.findall(r"\b(?:from|join)\s+([A-Za-z_]\w*)", sql, re.I)}
+    if not tables or not tables <= _LOCAL_TABLES or re.match(r"\s*(insert|update|delete|replace)\b", sql, re.I):
+        return None
+    db = _load_mem(*rw)
+    cur = db.execute(sql, list(params))
+    cols = [c[0] for c in cur.description] if cur.description else []
+    return cols, [tuple(r) for r in cur.fetchall()]
+
+
+# ---- 网站要读的表（待审条目）从书仓同步进 D1 ----
+WEB_PATHS = ("feedback/lists/pending/",)
+_SYNCED_REF = "guji-web-synced"
+
+
+def _changed_web_files(ws_dir: Path) -> list[str]:
+    """上次同步（``refs/guji/web-synced``）以来改过的待审文件；没记录就是全部。"""
+    base = _git(ws_dir, "rev-parse", "--verify", "-q", f"refs/guji/{_SYNCED_REF}", check=False).stdout.strip()
+    if base:
+        out = _git(ws_dir, "diff", "--name-only", base, "HEAD", "--", *WEB_PATHS, check=False).stdout.split("\n")
+    else:
+        out = _git(ws_dir, "ls-files", "--", *WEB_PATHS).stdout.split("\n")
+    wt = _git(ws_dir, "status", "--porcelain", "-uall", "--", *WEB_PATHS).stdout.splitlines()
+    out += [l[3:] for l in wt if len(l) > 3]
+    return sorted({p.strip() for p in out if p.strip()})
+
+
+def web_sync(ws_dir: Path, *, runner, only: list[str] | None = None, dry_run: bool = False) -> dict:
+    """把书仓里待审条目的新增行推进 D1（网站 pending_live 读它）。
+
+    做法：在临时数据目录里先从 D1 拉这几个文件当基准，再把书仓里的版本盖上去，用现成的 ``db push --only`` 推差异
+    （只追加、带版本守卫）。书仓是真源：D1 里这些行只是给网站读的派生，不会往书仓回写。"""
+    import tempfile
+    # runner＝cli_db.only_workspace，由调用方传进来（本模块被 d1conn 引用，不能反过来 import CLI，免得 import 环）
+    ws_dir = Path(ws_dir)
+    rw = _repo_and_ws() if os.environ.get("GUJI_WORKSPACE") == str(ws_dir) else None
+    ws_id = rw[1] if rw else _ID_RE.search((ws_dir / WS_YAML).read_text(encoding="utf-8")).group(1)
+    files = list(only) if only else _changed_web_files(ws_dir)
+    files = [f for f in files if any(f.startswith(p) for p in WEB_PATHS) and (ws_dir / f).is_file()]
+    if not files:
+        return {"mode": "git", "web_sync": "nothing", "files": 0}
+    with tempfile.TemporaryDirectory(prefix="guji-websync-") as tmp:
+        tmp = Path(tmp)
+        shadow_ws = tmp / "ws"
+        data = tmp / "home" / "main" / ws_id
+        shadow_ws.mkdir()
+        data.mkdir(parents=True)
+        text = (ws_dir / WS_YAML).read_text(encoding="utf-8")
+        (shadow_ws / WS_YAML).write_text(_STORAGE_RE.sub("# storage: git", text), encoding="utf-8")
+        (shadow_ws / ".central.json").write_text('{"ws": "%s", "branch": "main"}' % ws_id, encoding="utf-8")
+        old = os.environ.get("GUJI_DATA_HOME")
+        os.environ["GUJI_DATA_HOME"] = str(tmp / "home")
+        try:
+            runner("pull", shadow_ws, files, force=True)
+            for f in files:
+                (data / f).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(ws_dir / f, data / f)
+            res = runner("push", shadow_ws, files, dry_run=dry_run)
+        finally:
+            if old is None:
+                os.environ.pop("GUJI_DATA_HOME", None)
+            else:
+                os.environ["GUJI_DATA_HOME"] = old
+    if not dry_run:
+        _git(ws_dir, "update-ref", f"refs/guji/{_SYNCED_REF}", "HEAD")
+    return {"mode": "git", "web_sync": res, "files": len(files)}

@@ -64,9 +64,19 @@ def check_bbox_flags(
 
 
 def _iter_char_cells(char_data: dict[str, Any]):
-    """兼容 `pages -> cols -> cells` 结构，yield `(key, u, char)`。"""
+    """兼容 dict 与 v0.6 list 结构的 `pages -> columns/cols -> cells`，yield `(key, u, char)`。"""
     pages = char_data.get("pages") or {}
-    for page_id, page_obj in pages.items():
+    if isinstance(pages, dict):
+        page_iter = list(pages.items())
+    elif isinstance(pages, list):
+        page_iter = [
+            (str(p.get("page") if p.get("page") is not None else p.get("id") or i), p)
+            for i, p in enumerate(pages, 1)
+            if isinstance(p, dict)
+        ]
+    else:
+        return
+    for page_id, page_obj in page_iter:
         cols = page_obj.get("cols") or page_obj.get("columns") or {}
         if isinstance(cols, dict):
             for col_id, col_obj in cols.items():
@@ -77,42 +87,72 @@ def _iter_char_cells(char_data: dict[str, Any]):
                         if isinstance(c, dict):
                             u = c.get("u")
                             ch = c.get("c") or c.get("char") or c.get("text") or ""
-                            yield key, (str(u) if u is not None else None), str(ch)
+                            yield (str(c.get("a") or key), (str(u) if u is not None else None), str(ch))
                         else:
                             yield key, None, str(c)
         elif isinstance(cols, list):
             for col_obj in cols:
-                col_id = col_obj.get("id") or col_obj.get("col")
-                for c in col_obj.get("cells") or []:
-                    idx = c.get("idx") or c.get("id")
-                    key = f"{page_id}:{col_id}:{idx}"
+                col_id = col_obj.get("col") if col_obj.get("col") is not None else col_obj.get("id")
+                for pos, c in enumerate(col_obj.get("cells") or [], 1):
+                    if not isinstance(c, dict):
+                        continue
+                    idx = c.get("idx") if c.get("idx") is not None else (c.get("id") or pos)
+                    key = str(c.get("a") or f"{page_id}:{col_id}:{idx}")
                     u = c.get("u")
                     ch = c.get("c") or c.get("char") or c.get("text") or ""
                     yield key, (str(u) if u is not None else None), str(ch)
 
 
 def _iter_cord_boxes(cord_data: dict[str, Any]) -> dict[str, list[int]]:
-    """提取 `page:col:idx -> [x, y, w, h]` 映射。"""
+    """提取 `page:col:idx -> [x, y, w, h]` 映射（兼容 dict 与 v0.6 list 及页级 `cells`）。"""
     out: dict[str, list[int]] = {}
     pages = cord_data.get("pages") or {}
-    for page_id, page_obj in pages.items():
+    if isinstance(pages, dict):
+        page_iter = list(pages.items())
+    elif isinstance(pages, list):
+        page_iter = [
+            (str(p.get("page") if p.get("page") is not None else p.get("id") or i), p)
+            for i, p in enumerate(pages, 1)
+            if isinstance(p, dict)
+        ]
+    else:
+        return out
+    for page_id, page_obj in page_iter:
+        # v0.6: cells directly under page with 'a' and 'box'
+        page_cells = page_obj.get("cells")
+        if isinstance(page_cells, list):
+            for c in page_cells:
+                if not isinstance(c, dict):
+                    continue
+                bbox = c.get("box") or c.get("bbox")
+                key = c.get("a")
+                if key and isinstance(bbox, list) and len(bbox) >= 4:
+                    out[str(key)] = [int(v) for v in bbox[:4]]
+        elif isinstance(page_cells, dict):
+            for k, c in page_cells.items():
+                bbox = (c.get("box") or c.get("bbox")) if isinstance(c, dict) else c
+                if isinstance(bbox, list) and len(bbox) >= 4:
+                    out[str(k)] = [int(v) for v in bbox[:4]]
         cols = page_obj.get("cols") or page_obj.get("columns") or {}
         if isinstance(cols, dict):
             for col_id, col_obj in cols.items():
                 cells = col_obj.get("cells") if isinstance(col_obj, dict) else col_obj
                 if isinstance(cells, dict):
                     for idx, c in cells.items():
-                        bbox = c.get("bbox") if isinstance(c, dict) else c
+                        bbox = (c.get("box") or c.get("bbox")) if isinstance(c, dict) else c
                         if isinstance(bbox, list) and len(bbox) >= 4:
                             out[f"{page_id}:{col_id}:{idx}"] = [int(v) for v in bbox[:4]]
         elif isinstance(cols, list):
             for col_obj in cols:
-                col_id = col_obj.get("id") or col_obj.get("col")
-                for c in col_obj.get("cells") or []:
-                    idx = c.get("idx") or c.get("id")
-                    bbox = c.get("bbox")
+                col_id = col_obj.get("col") if col_obj.get("col") is not None else col_obj.get("id")
+                for pos, c in enumerate(col_obj.get("cells") or [], 1):
+                    if not isinstance(c, dict):
+                        continue
+                    idx = c.get("idx") if c.get("idx") is not None else (c.get("id") or pos)
+                    bbox = c.get("box") or c.get("bbox")
+                    key = str(c.get("a") or f"{page_id}:{col_id}:{idx}")
                     if isinstance(bbox, list) and len(bbox) >= 4:
-                        out[f"{page_id}:{col_id}:{idx}"] = [int(v) for v in bbox[:4]]
+                        out[key] = [int(v) for v in bbox[:4]]
     return out
 
 
@@ -166,13 +206,19 @@ def audit_seg_defect_rows(
             by_k = char_index.get("by_key", {})
             hit = None
             moved = False
+            norm_key = cell_key
+            if cell_key and cell_key.count(":") == 3 and cell_key.split(":", 1)[0].zfill(2) == vol:
+                norm_key = cell_key.split(":", 1)[1]
             if u and u in by_u:
                 cur_key, bt_char = by_u[u]
                 hit = True
-                if cell_key and cur_key != cell_key:
+                if norm_key and cur_key != norm_key:
                     moved = True
             elif cell_key in by_k:
                 cur_key, bt_char = cell_key, by_k[cell_key]
+                hit = True
+            elif norm_key in by_k:
+                cur_key, bt_char = norm_key, by_k[norm_key]
                 hit = True
             else:
                 cur_key, bt_char = "", ""
@@ -247,13 +293,13 @@ def run_seg_defect_audit(
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     """查询 D1 `text_decision` (`kind='seg_defect'`, 非空 `value`) 并与本地 `book-text` 对账。"""
     sql = """
-        SELECT vol, cell_key, u, value, updated_at
+        SELECT book AS vol, cell_key, u, value, ts AS updated_at
         FROM text_decision
         WHERE ws = ?
           AND kind = 'seg_defect'
           AND value IS NOT NULL
           AND TRIM(value) != ''
-        ORDER BY updated_at DESC
+        ORDER BY ts DESC
     """
     defect_rows = query_sql(sql, [ws], src="seg_defect_audit")
     vols = sorted({_normalize_vol(r.get("vol")) for r in defect_rows})

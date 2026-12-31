@@ -198,11 +198,11 @@ def audit_glyph_instances(
 def fetch_active_glyph_instances(ws: str) -> list[dict[str, Any]]:
     """从 D1 查询指定工作区排除 `glyph_evictions` 后的活跃刻例。"""
     sql = """
-        SELECT gi.instance_id, gi.label, gi.raw, gi.patch_sha256,
+        SELECT gi.instance_id, gi.label, gi.raw, gi.patch_sha,
                ga.provenance
         FROM glyph_instances gi
-        LEFT JOIN glyph_admissions ga ON ga.instance_id = gi.instance_id
-        LEFT JOIN glyph_evictions ge ON ge.instance_id = gi.instance_id
+        LEFT JOIN glyph_admissions ga ON ga.ws = gi.ws AND ga.instance_id = gi.instance_id
+        LEFT JOIN glyph_evictions ge ON ge.ws = gi.ws AND ge.instance_id = gi.instance_id
         WHERE gi.ws = ? AND ge.instance_id IS NULL
     """
     return query_sql(sql, [ws], src="glyph_u_audit")
