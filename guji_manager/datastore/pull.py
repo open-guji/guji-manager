@@ -37,7 +37,7 @@ def status(src, ws_dir: Path | None) -> dict:
     if m.get("branch", "main") != getattr(src, "branch", None):
         out["behind"] = f"本地副本来自分支 {m.get('branch')}，与当前分支不同"
     else:
-        n = src.changes_since(str(m["ws"]), int(st["rev"]), limit=1000)
+        n = _wc_changes_since(src, str(m["ws"]), int(st["rev"]), limit=1000)
         out["behind"] = n if n < 1000 else "≥1000"
     out["unpushed"] = local_changes(ws_dir)
     return out
@@ -115,3 +115,8 @@ def diff_branches(a, b, ws: str, show: int = 20) -> dict:
         "only_in_against": {"n": len(only_b), "by_dir": group(only_b), "items": only_b[:show]},
         "events_only_in_branch": {"n": len(ev_only_a), "ids": ev_only_a[:show]},
     }
+
+
+def _wc_changes_since(src, ws, rev, limit=1):
+    from guji_manager.datastore.workcopy import changes_since  # 分表兼容（见 workcopy.changes_since）
+    return changes_since(src, ws, rev, limit=limit)

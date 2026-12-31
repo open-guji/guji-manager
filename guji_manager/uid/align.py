@@ -189,10 +189,15 @@ def _center_in(b, boxes) -> bool:
 def plan(led: Ledger, page: int, bt_cells: dict[str, tuple[int | None, str | None]], pack_chars: dict[str, str | None],
          *, cut_boxes: dict | None = None, decided_u: set[int] | None = None, carded_u: set[int] | None = None,
          card_cells: dict[int, list[str]] | None = None, bt_boxes: dict | None = None, shift_tol: float = SHIFT_TOL, by: str = "GM2", issue_floor: int = 0,
-         blank_seen: dict[int, str] | None = None) -> dict:
+         blank_seen: dict[int, str] | None = None, by_order: bool = False,
+         forced_pairs: dict[str, str] | None = None) -> dict:
     """纯函数。``blank_seen``：书线看图清单 {u: 出处}，看过确实无字的空格。用户 12-28 定「满足四条就自己退」：
     看图无字（在清单里）、无人裁无读者票（``decided_u``）、没有开着的卡（``carded_u``，卡先处理）、留记录（写进账行 why）；缺一条保留。
     清单只对书文是 □／空的格起作用，不管它有没有被新框盖住。``bt_cells``：书文本页 {页:列:格 → (u 或 None, 字)}；``pack_chars``：包里本页 {页:列:格 → 字}（含空格）；
+    ``by_order``（WYG 12-30，用户「文渊阁的问题都由你来修复」）：旧书文框位不可信（盖章列旧切分框乱）时不看框、只按列内字序配——调用方不给 bt_boxes／cut_boxes，
+    这里再加一条硬闸：配上的实字对必须 ≥3 个，且书文每个实字格都配上同字（实字丢／实字变照旧整页拒），人裁丢 0、卡压着、□ 无看图清单退役等闸一条不松。
+    ``forced_pairs``（只在 by_order 下用）：书线看图定的 {书文格: 新格}（□ 格没有字序可对时，按页图指定落点），不参与字序对位，直接成对；
+    指定格不存在拒；书文实字与包字不同照旧按「实字变」拒。
     ``decided_u``：有人裁／读者票的 u（人裁丢 0 用）。``card_cells``：开着的卡 {u: [卡格…]}（给并号闸认「卡已在最终号、同一格」；
     None＝不知道卡在哪格，并号闸照旧见卡就拒）。→ {"lines", "probs", "pairs", "adds", "fills", "gone", "shift", ...}"""
     book = led.book
@@ -220,7 +225,24 @@ def plan(led: Ledger, page: int, bt_cells: dict[str, tuple[int | None, str | Non
         k = next((kk for kk, uu in cur.items() if uu == u), None)
         if k is not None and int(k.split(":")[1]) != page:
             probs.append(f"u{u} 账里现行在别页的格 {k}，书文在本页，不处理")
-    A, B = _cols(bt_chars), _cols(pack_chars)
+    # 按字序配时，书线看图确认「无字」的 □（无人裁、无读者票、无开着的卡）先不参与字序对位——它们本来就要退号，留着会把多出来的 □ 配到别的字位上
+    _skip_blank = ({a for a, u in bt_u.items() if u in blank_seen and u not in (decided_u or set()) and u not in (carded_u or set()) and not _real(bt_chars.get(a))}
+                   if by_order and blank_seen else set())
+    _fp = dict(forced_pairs or {}) if by_order else {}
+    for fa, fk in list(_fp.items()):
+        if fa not in bt_chars or fk not in pack_chars:
+            probs.append(f"指定配对 {fa}→{fk}：{'书文' if fa not in bt_chars else '包里'}没有这一格，拒")
+            _fp.pop(fa)
+    # 普通模式（看框位配）下的指定配对：框位配完后，这几对按书线看图结果覆盖（如旧框同时盖住夹注两字，框位把 a 配给了 b）
+    _fp_over = dict(forced_pairs or {}) if not by_order else {}
+    for fa, fk in list(_fp_over.items()):
+        if fa not in bt_chars or fk not in pack_chars:
+            probs.append(f"指定配对 {fa}→{fk}：{'书文' if fa not in bt_chars else '包里'}没有这一格，拒")
+            _fp_over.pop(fa)
+    if len(set(_fp.values())) != len(_fp) or len(set(_fp_over.values())) != len(_fp_over):
+        probs.append("指定配对里有两个书文格指向同一个新格，拒")
+    A = _cols({a: c for a, c in bt_chars.items() if a not in _skip_blank and a not in _fp})
+    B = _cols({k: c for k, c in pack_chars.items() if k not in set(_fp.values())})
     # 1. 列配对
     score: dict[tuple[int, int], tuple[int, list]] = {}
     for ca, la in A.items():
@@ -247,6 +269,7 @@ def plan(led: Ledger, page: int, bt_cells: dict[str, tuple[int | None, str | Non
         la, lb = A[ca], B[cb]
         pr, _ = nw_align(la, lb)
         pairs += [(la[i][0], lb[j][0]) for i, j in pr]
+    pairs += sorted(_fp.items())
     pos_mode = bool(bt_boxes) and bool(cut_boxes)
     cover: dict[str, str] = {}
     mism: list[tuple[str, str]] = []
@@ -258,8 +281,27 @@ def plan(led: Ledger, page: int, bt_cells: dict[str, tuple[int | None, str | Non
         if not npairs or med > shift_tol:
             probs.append(f"整页平移后配对格中心偏差中位数 {med:.1f}px > {shift_tol}px（平移 {sh[0]:.0f},{sh[1]:.0f}）：框对不上，整页拒")
         probs += cprobs
+        # 字相同、格序配上、书文框中心落在这个新框里，只是框高／宽变了使 IoU<IOU_MIN：算配上（05 页 2 题列首格「異」、末格「一」，框高 124→150，IoU 0.5 以下）。
+        # 只救实字、一对一、且新格没被别的书文格配走；位置差异大的（中心不在新框内）仍不配。
+        _ua, _uk = {a for a, _ in npairs}, {k for _, k in npairs}
+        def _inside(a, k):
+            """小框几乎整个落在大框里（交集/小框面积≥0.8）：尾格墨少、重新收框后框变小（汉书 21 页 59 列 3 末双行「曰」「一」）。"""
+            b1, b2 = bb.get(a), cut_boxes.get(k)
+            if not b1 or not b2:
+                return False
+            x0, y0 = max(b1[0], b2[0]), max(b1[1], b2[1])
+            x1, y1 = min(b1[0] + b1[2], b2[0] + b2[2]), min(b1[1] + b1[3], b2[1] + b2[3])
+            i = max(0, x1 - x0) * max(0, y1 - y0)
+            m = min(b1[2] * b1[3], b2[2] * b2[3])
+            return m > 0 and i / m >= 0.8
+        rescued = [(a, k) for a, k in pairs if a not in _ua and k not in _uk and _real(bt_chars.get(a))
+                   and bt_chars.get(a) == pack_chars.get(k) and (cover.get(a) == k or _inside(a, k))]
+        npairs = list(npairs) + rescued
         pairs = npairs
         shift_info = {"dx": sh[0], "dy": sh[1], "median_dev": med}
+    if _fp_over:
+        _da, _dk = set(_fp_over), set(_fp_over.values())
+        pairs = [(a, k) for a, k in pairs if a not in _da and k not in _dk] + sorted(_fp_over.items())
     p_of_a = {}
     for a, k in pairs:
         if a in p_of_a:
@@ -400,6 +442,10 @@ def plan(led: Ledger, page: int, bt_cells: dict[str, tuple[int | None, str | Non
     for a in un_real:
         if a not in miss:
             probs.append(f"实字丢：书文 {a}「{bt_chars[a]}」没有对应格")
+    if by_order:                          # 按字序配：配上的实字对 ≥3；实字丢／变上面已拒，这里只补「配得太少」
+        n_real = sum(1 for a, k in pairs if _real(bt_chars.get(a)) and bt_chars.get(a) == pack_chars.get(k))
+        if n_real < 3:
+            probs.append(f"按字序配：配上同字的实字只有 {n_real} 个（<3），不够认这页，整页拒")
     # 新账行
     new = {}
     fin = {a: f for a, _, f in into_final}
@@ -458,7 +504,7 @@ def plan(led: Ledger, page: int, bt_cells: dict[str, tuple[int | None, str | Non
         lin = jump + [{"u": u, "revived": True} for u in sorted(revive)] + [{"u": u, "gone": True} for u in sorted(set(gone))] + [{"u": u, "new": True, "src": SRC} for u in add_u.values()]
         d = make_line(book, page, row.get("cells_sha"), m, boxes=boxes, chars=chars or None, lineage=lin, src=SRC,
                       via={"align_page": len(pairs), "by": by}, by=by)
-        d["why"] = f"换页图后账与书文按页对齐：列偏移 {dict(shift)}"
+        d["why"] = f"换页图后账与书文按页对齐：列偏移 {dict(shift)}" + ("；按字序配（旧框位不可信，实字一一同字）" if by_order else "")
         if blank_used:                   # 四条之「留记录」：按看图清单退的号与出处写进账行
             d["why"] += "；看图无字退号 " + "、".join(f"u{u}（{blank_used[u]}）" for u in sorted(blank_used))
         lines.append(d)

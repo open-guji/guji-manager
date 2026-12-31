@@ -23,7 +23,7 @@ env:
   GUJI_CTX_MODEL_REQUIRED: "1"   # 文意模型闸：缺模型就红，不放行
   GUJI_LAND_STOP: "list"   # 12-24 14:50Z 开：四本按停落名单（运行时取 dev）＋夹注 a/b 先收着＋四道；AI 不开、机器／□补字不开（GM2/CV0 令）
   GUJI_LAND_STOP_AB_OK: "1"   # 12-24 15:52Z 重开：四本夹注用户票照落，相邻同字先不落（CV0 15:38Z 令撤整本停、改按名单停；名单 dev 95782fa0 页588/u708）
-  MANAGER_TAG: v0.8.218   # land-web 用的 guji-manager 版本（12-29 GM 换：0.8.217→0.8.218，land_web.py 无改动，推库多一道只提示的关单闸预检；退路＝改回 v0.8.217）
+  MANAGER_TAG: v0.8.223   # land-web 用的 guji-manager 版本（12-30 切 2e→3d 新流程：0.8.219→0.8.223；v0.8.219..v0.8.223 无 land_web.py 改动，ref_guard 核过已发正式 tag；退路＝改回 v0.8.219）
   GUJI_ACTOR: GM4
   # 控制台／点选页的人裁确认自动补落（来信 #198；代码在 MANAGER_TAG 里有了才生效）。关＝改 "0"
   LAND_WEB_CONSOLE: "1"   # 12-29 干跑核过、协调者同意开。关＝改 "0" 提交到 dev 即可（下一轮生效）；跳过的书和格见 tools/dianjiao/ai_hold/裁定未落暂缓.tsv、停落名单

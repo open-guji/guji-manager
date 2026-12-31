@@ -542,7 +542,7 @@ def main(argv=None) -> None:
             ir = import_scans(conn, [sc], label=f"ruling_void:{ws}@{rev}", actor="ruling_void", dry_run=False,
                               source="migrate", guard=guard, allow_delete=True, only_paths=mine)
             rep["import"] = {k: ir.as_dict()[k] for k in ("import_id", "rev_from", "rev_to", "per_table")}
-            if not src.changes_since(ws, rev, limit=1):
+            if not _wc_changes_since(src, ws, rev, limit=1):
                 raise SystemExit(f"{ws}：写完库里没有新变更，写入没生效")
     if dcl is not None and args.apply:
         # events 里同 id 的行上面已随 import 删了（免得补填又搬回来）；这里撤 text_decision 里的行（Worker 硬删）
@@ -568,3 +568,8 @@ def main(argv=None) -> None:
 
 if __name__ == "__main__":
     main()
+
+
+def _wc_changes_since(src, ws, rev, limit=1):
+    from guji_manager.datastore.workcopy import changes_since  # 分表兼容（见 workcopy.changes_since）
+    return changes_since(src, ws, rev, limit=limit)

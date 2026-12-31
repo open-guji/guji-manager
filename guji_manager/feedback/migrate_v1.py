@@ -550,7 +550,7 @@ def main(argv=None) -> None:
                               dry_run=not args.apply, source="migrate", guard=guard,
                               allow_delete=True, only_paths=set(changed))
             rep["import"] = ir.as_dict()
-            if args.apply and not src.changes_since(ws, rev, limit=1):
+            if args.apply and not _wc_changes_since(src, ws, rev, limit=1):
                 raise SystemExit(f"{ws}：写完库里没有新变更，写入没生效")
         json.dump(rep, sys.stdout, ensure_ascii=False, indent=1)
         print()
@@ -558,3 +558,8 @@ def main(argv=None) -> None:
 
 if __name__ == "__main__":
     main()
+
+
+def _wc_changes_since(src, ws, rev, limit=1):
+    from guji_manager.datastore.workcopy import changes_since  # 分表兼容（见 workcopy.changes_since）
+    return changes_since(src, ws, rev, limit=limit)
