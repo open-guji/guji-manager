@@ -163,7 +163,7 @@ def main(argv=None) -> None:
             ir = import_scans(conn, [sc], label=f"human_ctx_backfill:{ws}@{rev}", actor="human_ctx_backfill",
                               dry_run=False, source="migrate", guard=guard, only_paths=only)
             w["import"] = {k: ir.as_dict()[k] for k in ("import_id", "rev_from", "rev_to", "per_table")}
-            if not src.changes_since(ws, rev, limit=1):
+            if not _wc_changes_since(src, ws, rev, limit=1):
                 raise SystemExit(f"{ws}：写完库里没有新变更，写入没生效")
     rep["total"] = sum(w["rows"] for w in rep["workspaces"].values())
     json.dump(rep, sys.stdout, ensure_ascii=False, indent=1, default=str)
@@ -172,3 +172,8 @@ def main(argv=None) -> None:
 
 if __name__ == "__main__":
     main()
+
+
+def _wc_changes_since(src, ws, rev, limit=1):
+    from guji_manager.datastore.workcopy import changes_since  # 分表兼容（见 workcopy.changes_since）
+    return changes_since(src, ws, rev, limit=limit)

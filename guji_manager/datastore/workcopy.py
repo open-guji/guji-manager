@@ -515,7 +515,7 @@ def verify_workspace(src, ws: str, only: tuple[str, ...] | None = None) -> dict:
         except MaterializeError as e:
             raise SystemExit(str(e)) from e
     names = sorted(set(bad) & set(want))
-    moved = bool(src.status() != r0 and src.changes_since(ws, r0, limit=1))
+    moved = bool(src.status() != r0 and changes_since(src, ws, r0, limit=1))
     return {"ws": ws, "checked": len(want), "moved": moved,
             "mismatch": [{"path": p, "table": files[p]["tbl"], "bytes": int(files[p]["bytes"]),
                           "sha256": files[p]["sha256"]} for p in names]}
@@ -532,10 +532,10 @@ def _materialize(src, ws: str, tmp: Path, cache, bucket: str, retries: int = 3,
             stats = materialize(src, ws, tmp, prefixes, cache=cache, bucket=bucket, reuse=reuse, exclude=exclude,
                                 repair_gaps=repair_gaps, defer=defer)
         except MaterializeError:
-            if src.status() == r0 or not src.changes_since(ws, r0, limit=1):
+            if src.status() == r0 or not changes_since(src, ws, r0, limit=1):
                 raise
             continue
-        moved = not (src.status() == r0 or not src.changes_since(ws, r0, limit=1))
+        moved = not (src.status() == r0 or not changes_since(src, ws, r0, limit=1))
         if not defer and not moved:
             return r0, stats
         if defer and not moved:
@@ -629,6 +629,14 @@ def per_ws_source(src):
             got = None
         cache.append(got)
     return cache[0]
+
+
+def changes_since(src, ws: str, rev: int, limit: int = 1) -> int:
+    """``src.changes_since`` 的分表兼容版：库已切到 changes 分表时经 ``per_ws_source``（带 x-guji-client 头、基线早于切换点当作有改动），
+    否则照旧走 ``src``。cv 自带的数据源客户端不带版本头，分表后直接问 /v1/tables/changes 会被 Worker 回 426（12-30 重跑单 prep 全挂）。"""
+    if hasattr(src, "conn"):
+        return src.changes_since(ws, rev, limit=limit)
+    return (per_ws_source(src) or src).changes_since(ws, rev, limit=limit)
 
 
 def _change_rows(src, ws: str, rev: int, cap: int) -> list[dict]:
@@ -818,7 +826,7 @@ def _materialize_delta(src, ws: str, tmp: Path, cache, bucket: str, base: dict[s
             if sha not in absent:
                 (tmp / p).parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(cache.path(sha), tmp / p)
-        if src.status() == r0 or not src.changes_since(ws, r0, limit=1):
+        if src.status() == r0 or not changes_since(src, ws, r0, limit=1):
             return r0, remote, {"scan": "incremental", "changed_files": len(changed), "files": len(texts),
                                 "paths": want,
                                 "patched": len(patched),
@@ -972,8 +980,7 @@ def readonly_copy(src, name: str, branch: str, prefixes: tuple[str, ...], *, cac
     st = json.loads(stf.read_text(encoding="utf-8")) if stf.exists() else None
     have = st is not None and list(st.get("prefixes") or [GS]) == list(prefixes) \
         and all((root / p.rstrip("/")).exists() for p in prefixes)
-    cs_src = per_ws_source(src) or src
-    if have and not cs_src.changes_since(name, int(st["rev"]), limit=1):
+    if have and not changes_since(src, name, int(st["rev"]), limit=1):
         return int(st["rev"]), False
     tmp = root.parent / f".{name}.borrow.tmp"
     if tmp.exists():
@@ -1872,7 +1879,7 @@ def init(src, ws_dir: Path, *, dry_run: bool = False) -> dict:
     if is_shared_ws(ws):
         raise SystemExit(f"{ws} 是共享层工作区，由升级脚本开，不用 db init")
     branch = getattr(src, "branch", "main")
-    if _db_manifest(src, ws) or src.changes_since(ws, 0):
+    if _db_manifest(src, ws) or changes_since(src, ws, 0):
         raise SystemExit(f"中心库（分支 {branch}）里已经有工作区 {ws}：用 guji db pull -w {ws_dir}")
     if not (ws_dir / "books").is_dir() or not any((ws_dir / "books").glob("*.yaml")):
         raise SystemExit(f"{ws_dir}/books/ 下没有册 yaml：先写好 books/<册>.yaml（控制台只认有册的工作区）")
@@ -2234,7 +2241,7 @@ def sync(src, conn, ws_dir: Path, *, actor: str | None, cache=None, bucket: str 
         gc = refresh_group_configs(src, ws_dir, cache=cache, bucket=bucket)
         if gc:
             out["group_configs"] = gc
-    if not src.changes_since(ws, int(st["rev"]), limit=1):
+    if not changes_since(src, ws, int(st["rev"]), limit=1):
         if not mine:
             return {**out, "action": "nothing"}
         return {**out, "action": "push", "push": push(conn, ws_dir, actor=actor, dry_run=dry_run,

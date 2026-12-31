@@ -1,0 +1,1 @@
+- PATCH（12-30，CV0，Ops 报障）：changes 分表后，借字形库／底库清单（`readonly_copy`、`refresh_corpus_base`）、拉库判「库有没有新写入」等 11 处还经 cv 自带客户端直问 `/v1/tables/changes`，cv 不带 `x-guji-client` 头，Worker 回 426，重跑单 prep 的 db-pull 全挂。改走 `workcopy.changes_since`：分表后经 `per_ws_source`（带头；基线早于切换点当有改动、整拉）。已钉的旧 cv 不用动，换 manager 即可。
