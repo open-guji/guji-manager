@@ -856,6 +856,10 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--force", action="store_true", help="有算法再处理也往下走（只在人定放行时用）")
     ap.add_argument("--allow-first-entry", action="store_true",
                     help="本书库 0 例的新字（lib_missing/all_zero）还有剩也往下走（2c 没做完时的人定放行，须在收口单写明）")
+    ap.add_argument("--allow-no-hardgate", default="", metavar="理由",
+                    help="--gate-only：切分硬闸证据缺／不过／不是本包也过 2d 出口（人定放行时用，理由记进 step2_exit.json）")
+    ap.add_argument("--allow-no-pair", default="", metavar="理由",
+                    help="--gate-only：本册生效配置没挂按对分类器也过 2d 出口（这部书确实不做时用，理由记进 step2_exit.json）")
     ap.add_argument("--promote", metavar="WHY", help="顺手把包标 main（写令牌），WHY 是 dev cv 包进 main 的理由")
     ap.add_argument("--chapter", help="book-text 章号（三位，如 001）；不给按册配置 volume 推，推不出时取册号数字补成三位")
     ap.add_argument("--no-fetch", action="store_true", help="沙箱里已有该包，不重取")
@@ -951,7 +955,10 @@ def main(argv: list[str] | None = None) -> int:
         if not a.allow_first_entry:
             return 2
     if a.gate_only:
-        return 0
+        from . import step2_exit
+        ok = step2_exit.check(py, ws, book, a.label, env, out,
+                              allow_no_hardgate=a.allow_no_hardgate, allow_no_pair=a.allow_no_pair)
+        return 0 if ok else 2
     step9(py, book, ws, env)
     import re
     m = re.match(r"cv(.+?)(?:pg([0-9a-f]+))?-c", a.label)          # 包标签：cv<版本>[pg<commit>]-c<语料>-g-…
