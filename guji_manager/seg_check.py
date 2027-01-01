@@ -958,14 +958,13 @@ def jz_geo_rows(books: list[str], pages: set[int] | None, prod: Path, unchecked=
     行 (册, 页, 列, 旗, 说明)，说明首词是格号（同 cell_flags）。读不到的页**不再静默跳过**：记进 ``unchecked``（``unchecked.Unchecked``，不给就用进程内 GLOBAL），
     由调用方在报告里单列「未检」（GUJI-903）。
 
-    JZN 的参校字证实（12-29，三史 SCADA 夹注未决）：两半的参校字都落在各自字形匹配前 3 名、上下邻格无反证，是窄字挨宽字
-    （十｜漢、曰｜攝），中缝没切错，不报；与 cv 的 half_width 同一判据（`seg_screen.ref_ok_cell`）。豁免的记进 ``ref_ok``
+    JZN 的参校字证实（12-29，三史 SCADA 夹注未决）：两半的参校字都落在各自字形匹配前 3 名，是窄字挨宽字
+    （十｜漢、曰｜攝），中缝没切错，不报（`seg_screen.ref_confirmed`；邻格有反证的不算在这一格头上）。豁免的记进 ``ref_ok``
     （行同 cv `geo_ref_ok`），报告里照样看得见。缝切进字里的（教｜便、欲｜畢）字形对不上参校字，照报。
     JZFLAT 同理：看得出是一个字的（`JZFLAT_ONE_COV`）不报，也记进 ``ref_ok``。"""
     import json
 
     from . import unchecked as _U
-    from ._cv import ref_ok_cell
     U = unchecked if unchecked is not None else _U.GLOBAL
     rows = []
     for b in books:
@@ -997,7 +996,8 @@ def jz_geo_rows(books: list[str], pages: set[int] | None, prod: Path, unchecked=
                     if len(d) == 2 and max(d.values()) > 0 and min(d.values()) / max(d.values()) < JZN_RATIO:
                         if conf is None:
                             conf = _ref_conf(prod, b, page)
-                        if conf and not shifted and ref_ok_cell(conf, col["col"], int(slot), "ab"):
+                        # 只看这一格两半：半格宽问的是中缝切没切进字，两半都认得出就没切错；邻格对不对与它无关（2027-01-01，三史 17 列）
+                        if conf and not shifted and all(conf.get((col["col"], int(slot), s_)) for s_ in "ab"):
                             if ref_ok is not None:
                                 ref_ok.append((b, page, col["col"], "JZN", f"{slot}ab×{min(d.values()) / max(d.values()):.2f}"))
                             continue
