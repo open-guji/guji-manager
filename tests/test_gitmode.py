@@ -179,3 +179,23 @@ def test_migrate_skips_decisions_cache(tmp_path):
     out = gitmode.migrate_from_data_dir(ws, d)
     assert out["files"] == 1 and not (ws / "feedback/decisions").exists()
     assert "feedback/decisions/" in (ws / ".gitignore").read_text()
+
+
+def test_actions_ready_follows_token(monkeypatch):
+    from guji_manager.datastore import gitmode as G
+    monkeypatch.delenv(G.TOKEN_ENV, raising=False)
+    assert not G.actions_ready()
+    monkeypatch.setenv(G.TOKEN_ENV, "x")
+    assert G.actions_ready()
+
+
+def test_collect_gate_git_skip_only_without_token(monkeypatch):
+    import sys
+    sys.path.insert(0, str(__import__("pathlib").Path(__file__).resolve().parents[1] / "scripts"))
+    import collect_gate as C
+    from guji_manager.datastore import archived as A, gitmode as G
+    monkeypatch.setattr(A, "git_books", lambda conn=None: {"g1"})
+    monkeypatch.delenv(G.TOKEN_ENV, raising=False)
+    assert C.git_why("g1") == A.GIT_SKIP_WHY
+    monkeypatch.setenv(G.TOKEN_ENV, "x")
+    assert C.git_why("g1") == ""

@@ -105,6 +105,13 @@ def book_text_path(book_id: str) -> str:
 
 def ensure_workspace(ws_root: Path, ws_id: str, dir_name: str, env) -> Path:
     ws = ws_root / dir_name
+    from guji_manager.datastore import archived, gitmode
+    if gitmode.actions_ready() and ws_id in archived.git_books():
+        # 书仓为真源（git 模式）：克隆书仓当工作区；GUJI_WORKSPACE 指它，账读书仓文件，db pull／push 走 git
+        gitmode.clone_or_pull(ws, dir_name)
+        env["GUJI_WORKSPACE"] = str(ws)
+        return ws
+    env.pop("GUJI_WORKSPACE", None)
     reset = {x.strip() for x in os.environ.get("COLLECT_RESET_WS", "").split(",") if x.strip()}
     do_reset = bool(reset & {ws_id, dir_name, dir_name.split('-')[0]})
     ws.mkdir(parents=True, exist_ok=True)
