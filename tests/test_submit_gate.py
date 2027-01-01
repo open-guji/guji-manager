@@ -446,21 +446,13 @@ def _to_git_mode(db, with_manifest_registered=True):
         db.execute("INSERT INTO source_files VALUES (?,?,?)", (WS, "config/corpus-pack/v1/manifest.json", "s"))
 
 
-def test_git_mode_registered_manifest_not_misblocked(cv_repo, db, monkeypatch):
-    """git 模式的书清单只在 source_files（晋书 12、宋书 15、三国志 05，01-01）：本机没有书仓时不误拦，只提示没核内容。"""
+def test_git_mode_no_repo_warns_not_misblocks(cv_repo, db, monkeypatch):
+    """git 模式、本机没有书仓、单子也没 ws_repo：钉子账在书仓里读不到，只提示没核，不退回「总号＝书库版本」的旧做法（晋书 12、宋书 15，01-01）。"""
     monkeypatch.delenv("GUJI_WORKSPACE", raising=False)
     _to_git_mode(db)
     r = G.check(_spec("07", cv_repo.b), conn=db, probe=False)
-    assert not any("读不到" in p for p in r.problems), r.problems
-    assert any("git 模式" in w and "manifest.json" in w for w in r.warnings)
-
-
-def test_git_mode_missing_manifest_still_blocks(cv_repo, db, monkeypatch):
-    """真缺清单（登记也没有）仍要拦。"""
-    monkeypatch.delenv("GUJI_WORKSPACE", raising=False)
-    _to_git_mode(db, with_manifest_registered=False)
-    r = G.check(_spec("07", cv_repo.b), conn=db, probe=False)
-    assert any("读不到 config/corpus-pack/v1/manifest.json" in p for p in r.problems)
+    assert r.problems == [], r.problems
+    assert any("git 模式" in w and "钉子账读不到" in w for w in r.warnings)
 
 
 def test_git_mode_reads_local_repo(cv_repo, db, monkeypatch, tmp_path):
@@ -479,3 +471,41 @@ def test_git_mode_reads_local_repo(cv_repo, db, monkeypatch, tmp_path):
     (repo / "corpus" / "hhs.txt").write_bytes(b"changed")
     r = G.check(_spec("07", cv_repo.b), conn=db, probe=False)
     assert any("corpus/hhs.txt 已改" in p for p in r.problems)
+
+
+def test_git_mode_local_repo_missing_manifest_blocks_despite_registration(cv_repo, db, monkeypatch, tmp_path):
+    """有书仓检出时：书仓里没有的清单直接拦，source_files 里的旧登记不算数。"""
+    repo = tmp_path / "ws-repo"
+    (repo / "corpus").mkdir(parents=True)
+    (repo / "workspace.yaml").write_text(f"id: {WS}\nstorage: git\n")
+    monkeypatch.setenv("GUJI_WORKSPACE", str(repo))
+    _to_git_mode(db)                                   # source_files 里登记着 v1 清单，书仓里没有
+    r = G.check(_spec("07", cv_repo.b), conn=db, probe=False)
+    assert any("读不到 config/corpus-pack/v1/manifest.json" in p for p in r.problems), r.problems
+
+
+def _ws_remote(tmp_path, with_manifest=True):
+    """本地 git 仓当书仓远端（ws_repo 写路径）：带钉子账 n=2→book=1 与书库清单 v1。"""
+    src = tmp_path / "ws-remote"
+    (src / "config" / "corpus-pack" / "v1").mkdir(parents=True)
+    (src / "config" / "corpus-pack" / "pins").mkdir()
+    (src / "corpus").mkdir()
+    (src / "corpus" / "hhs.txt").write_bytes(b"t")
+    (src / "config" / "corpus-pack" / "pins" / "07.json").write_text(json.dumps({"rows": [{"n": 1, "global": 41, "book": 1, "vol": None}]}))
+    if with_manifest:
+        (src / "config" / "corpus-pack" / "v1" / "manifest.json").write_text(
+            json.dumps({"items": [{"root": "ws", "path": "corpus/hhs.txt", "sha256": _sha(b"t")}]}))
+    _git(src, "init", "-q")
+    _git(src, "add", "-A")
+    _git(src, "commit", "-qm", "x")
+    return src
+
+
+def test_git_mode_fetches_ws_repo_when_no_local_checkout(cv_repo, db, monkeypatch, tmp_path):
+    """没有本机书仓：按单子 ws_repo 浅取 config／books 来核（语料文件按需取单个 blob）；取得到就真核，书仓里缺清单仍拦。"""
+    monkeypatch.delenv("GUJI_WORKSPACE", raising=False)
+    _to_git_mode(db)
+    r = G.check(_spec("07", cv_repo.b, ws_repo=str(_ws_remote(tmp_path))), conn=db, probe=False)
+    assert r.problems == [] and any("语料 corpus 1" in c for c in r.checked), (r.problems, r.checked)
+    r = G.check(_spec("07", cv_repo.b, ws_repo=str(_ws_remote(tmp_path / "b", with_manifest=False))), conn=db, probe=False)
+    assert any("读不到 config/corpus-pack/v1/manifest.json" in p for p in r.problems), r.problems
