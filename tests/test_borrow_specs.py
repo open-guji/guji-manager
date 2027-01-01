@@ -273,3 +273,37 @@ def test_borrow_stores_empty_lender_allowed_with_env(tmp_path, monkeypatch):
     monkeypatch.setattr(wc, "readonly_copy", boom)
     dirs, sig = wc.borrow_stores(object(), ws)
     assert sig == ["lend@empty"] and dirs[0].is_dir() and [x.name for x in dirs[0].iterdir()] == ["admissions.jsonl"]
+
+
+def _frozen_setup(tmp_path, monkeypatch, digest="glyph-lenderdigest"):
+    """借库 ``arch`` 中心库里已没有，登记从 ``owner`` 的快照 g3 里 ``borrow:arch`` 条目取。"""
+    from guji_manager.datastore.materialize import MaterializeError
+    lender = _lender(tmp_path)
+    cache = _Cache(tmp_path / "cache")
+    man = _manifest_for(lender, cache)
+    for it in man["items"]:
+        it["root"] = "borrow:arch" if it["root"] == "gs" else "gs"
+    monkeypatch.setitem(wc.FROZEN_LENDERS, "arch", ("owner", 3, digest))
+
+    def gone(*a, **k):
+        raise MaterializeError("库里工作区 arch 没有 output/glyph_store/ 下的文件")
+    monkeypatch.setattr(wc, "readonly_copy", gone)
+    return lender, cache, {"manifests": {"config/glyph-pack/g3/manifest.json": man}}
+
+
+def test_borrow_stores_archived_lender_reads_frozen_snapshot(tmp_path, monkeypatch, fake_materialize):
+    lender, cache, src = _frozen_setup(tmp_path, monkeypatch)
+    dirs, sig = wc.borrow_stores(src, _ws(tmp_path, [{"from": "arch", "scope": "human"}]), cache=cache)
+    assert sig == ["arch@frozen:glyph-lenderdigest#human"]
+    assert dirs[0].scope == "human"
+    store = wc.borrowed_root("arch", "main") / "output" / "glyph_store"
+    rel = lambda root: {p.relative_to(root).as_posix(): p.read_bytes() for p in root.rglob("*") if p.is_file()}
+    assert rel(store) == rel(lender)
+    assert fake_materialize[0][0] == "owner"
+
+
+def test_frozen_lender_digest_mismatch_refused(tmp_path, monkeypatch, fake_materialize):
+    _, cache, src = _frozen_setup(tmp_path, monkeypatch, digest="glyph-other")
+    with pytest.raises(SystemExit, match="清单对不上"):
+        wc.borrow_stores(src, _ws(tmp_path, ["arch"]), cache=cache)
+    assert not wc.borrowed_root("arch", "main").exists()

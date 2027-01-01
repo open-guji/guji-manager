@@ -36,6 +36,7 @@ from typing import Callable
 from .._cv import _CENTRAL_NAME, CENTRAL_MARKER, borrowed_root, central_data_dir, central_marker, resolve_borrow
 from .scope import BLOB_TABLES, EVENT_TABLES, GS, TABLES, classify, known_event_ids, sha256
 from .. import waive as _waive
+from ..textid import WS_ALIAS
 
 SCOPE = ("books/", "feedback/", "review/", "config/", "corpus/", GS)
 STATE = ".central-state.json"
@@ -1090,6 +1091,82 @@ def pinned_lender_copy(src, name: str, n: int, branch: str, *, cache=None, bucke
     return digest
 
 
+def _frozen_lenders() -> dict[str, tuple[str, int, str]]:
+    """中心库里已整本归档删掉、但仍有书在借的库 → (存着它整套条目的快照所在工作区, 快照号, 快照 digest)。
+
+    登记在书性质表的 ``glyph.frozen_snapshot``。那份快照清单里 ``borrow:<库>`` 的条目是它的整套真源，文本与刻例图都按
+    sha 在 R2。只在中心库借到 0 行时走这里，归档哪天灌回去了照旧读中心库。"""
+    from ..book_policy import load
+    out = {}
+    for w, b in load()[0].items():
+        v = ((b.get("traits") or {}).get("glyph.frozen_snapshot") or {}).get("value")
+        if v:
+            out[w] = (v["owner"], int(v["n"]), v["digest"])
+    return out
+
+
+FROZEN_LENDERS = _frozen_lenders()
+FROZEN_LENDER = ".frozen-lender.json"
+
+
+def frozen_lender_copy(src, name: str, branch: str, *, cache=None, bucket: str = "main") -> str:
+    """按 ``FROZEN_LENDERS`` 登记的清单把归档库拼成本机只读副本 ``.borrowed/<name>``，返回快照 digest。
+    只读中心库里快照所在工作区的清单和 R2；取不到或 digest 不对就报错，不留半个目录。"""
+    from .._cv import BlobCache
+    from .materialize import materialize
+    lender = WS_ALIAS.get(name, name)
+    owner, n, digest = FROZEN_LENDERS[lender]
+    root = borrowed_root(name, branch)
+    mark = root / FROZEN_LENDER
+    if mark.is_file() and (root / "output" / "glyph_store").is_dir():
+        try:
+            if json.loads(mark.read_text(encoding="utf-8")).get("digest") == digest:
+                return digest
+        except (OSError, ValueError):
+            pass
+    cache = cache or BlobCache()
+    src, bucket = lender_source(src, owner, branch, bucket)
+    tmp = root.parent / f".{name}.frozen.tmp"
+    if tmp.exists():
+        shutil.rmtree(tmp)
+    rel = _PACK_MAN.format(n=n)
+    why = f"归档库 {name} 要从 {owner} 的字形库快照 g{n} 取，"
+    try:
+        materialize(src, owner, tmp / "man", (rel,), cache=cache, bucket=bucket, with_images=False)
+        man = json.loads((tmp / "man" / rel).read_text(encoding="utf-8"))
+    except Exception as e:  # noqa: BLE001
+        shutil.rmtree(tmp, ignore_errors=True)
+        raise SystemExit(why + f"但读不到清单（{rel}）：{e}") from e
+    items = [it for it in man.get("items", []) if it.get("root") == f"borrow:{lender}"]
+    if man.get("digest") != digest or not items:
+        shutil.rmtree(tmp, ignore_errors=True)
+        raise SystemExit(why + f"但清单对不上（digest {man.get('digest')}，登记 {digest}；{lender} 条目 {len(items)}）")
+    store = tmp / "output" / "glyph_store"
+    store.mkdir(parents=True)
+    missing: list[str] = []
+    for ext in ("txt", "png"):
+        its = [it for it in items if it.get("type", "txt") == ext]
+        if not its:
+            continue
+        got = cache.ensure(src, [it["sha256"] for it in its], bucket=bucket, ext=ext)
+        missing += got.get("missing", [])
+        for it in its:
+            if cache.has(it["sha256"]):
+                out = store / it["path"]
+                out.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(cache.path(it["sha256"]), out)
+    if missing:
+        shutil.rmtree(tmp, ignore_errors=True)
+        raise SystemExit(why + f"但有 {len(missing)} 个条目 R2 里取不到（如 {missing[:3]}）")
+    shutil.rmtree(tmp / "man", ignore_errors=True)
+    (tmp / FROZEN_LENDER).write_text(json.dumps({"from": owner, "n": n, "digest": digest}) + "\n", encoding="utf-8")
+    if root.exists():
+        shutil.rmtree(root)
+    root.parent.mkdir(parents=True, exist_ok=True)
+    os.replace(tmp, root)
+    return digest
+
+
 def borrow_stores(src, ws_dir: Path, *, cache=None, bucket: str = "main") -> tuple[list[Path], list[str]]:
     """借来的字形库 → (目录列表, 签名)。签名变了才要重建 glyph.db。
 
@@ -1120,15 +1197,19 @@ def borrow_stores(src, ws_dir: Path, *, cache=None, bucket: str = "main") -> tup
                 try:
                     rev, _ = readonly_copy(src, e, branch, (GS,), cache=cache, bucket=bucket)
                 except MaterializeError as ex:
-                    # 被借库在中心库里还没有字形库文件（工作区未登记／还没推过字形库，如 siku-zongmu）：当空借库，
-                    # 不拦整单 prep（全上古文 003 #29184，2026-12-19）。目录建空，签名带 ``@empty``，库里有了再变。
-                    if not _waive.on("borrow_allow_empty"):
-                        raise SystemExit(f"借库 {e} 在中心库里没有字形库文件（借到 0 行）：{ex}。多半是借库名写旧了（siku-zongmu 已改名 96mid1ogzk）"
-                                         f"或被借库还没推字形库；改 workspace.yaml 的 glyph_lib.borrow。确要当空借库跑，加 --waive borrow_allow_empty=<理由> --ticket <号>") from ex
-                    print(f"⚠ 借库 {e} 在中心库里没有字形库文件，按空借库处理（已放行 borrow_allow_empty）：{ex}", file=sys.stderr)
-                    d.mkdir(parents=True, exist_ok=True)
-                    (d / "admissions.jsonl").touch()     # scope=human／human+auto 的借库 cv 要求有这个文件（SGW roundcheck #29208）
-                    rev = "empty"
+                    if WS_ALIAS.get(e, e) in FROZEN_LENDERS:
+                        rev = "frozen:" + frozen_lender_copy(src, e, branch, cache=cache, bucket=bucket)
+                        print(f"ℹ 借库 {e} 已归档出中心库：按固定快照读（{rev}）", file=sys.stderr)
+                    else:
+                        # 被借库在中心库里还没有字形库文件（工作区未登记／还没推过字形库，如 siku-zongmu）：当空借库，
+                        # 不拦整单 prep（全上古文 003 #29184，2026-12-19）。目录建空，签名带 ``@empty``，库里有了再变。
+                        if not _waive.on("borrow_allow_empty"):
+                            raise SystemExit(f"借库 {e} 在中心库里没有字形库文件（借到 0 行）：{ex}。多半是借库名写旧了（siku-zongmu 已改名 96mid1ogzk）"
+                                             f"或被借库还没推字形库；改 workspace.yaml 的 glyph_lib.borrow。确要当空借库跑，加 --waive borrow_allow_empty=<理由> --ticket <号>") from ex
+                        print(f"⚠ 借库 {e} 在中心库里没有字形库文件，按空借库处理（已放行 borrow_allow_empty）：{ex}", file=sys.stderr)
+                        d.mkdir(parents=True, exist_ok=True)
+                        (d / "admissions.jsonl").touch()     # scope=human／human+auto 的借库 cv 要求有这个文件（SGW roundcheck #29208）
+                        rev = "empty"
                 sig.append(f"{e}@{rev}")
         else:
             if b.pin:

@@ -59,7 +59,7 @@ KEY_CLASS: dict[str, str] = {
     "write.lock": "declared", "write.lock_doc": "declared", "wenyi.registry_name": "declared", "seg.hint_flags": "declared", "swap.keep_text": "declared", "publish.image_path": "declared", "layout.grid": "declared", "layout.slots_per_col": "declared", "layout.jiazhu_rows": "declared", "set.group": "declared", "near.shared_models": "declared", "near.group_rule_scope": "declared", "layout.col_width_uneven": "measured",
     "ref.align_measured": "measured", "ai.overwrite_verified": "measured", "uid.stable": "measured", "publish.state": "measured", "glyph.lib": "measured",
     "carve.single_form": "declared", "carve.confirmed": "exception", "cv.floor_uidsync": "declared", "cv.floor_rerun": "declared", "char.fold_skip": "declared",
-    "ref.coverage": "measured", "human.cover": "measured", "machine.top_quality": "measured", "text.jiazhu_density": "measured",
+    "ref.coverage": "measured", "human.cover": "measured", "glyph.frozen_snapshot": "declared", "machine.top_quality": "measured", "text.jiazhu_density": "measured",
 }
 
 
