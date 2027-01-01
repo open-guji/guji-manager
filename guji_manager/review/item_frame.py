@@ -16,7 +16,7 @@ SPACE = "raw_page_px@top-right"
 _CELL = re.compile(r"^(?P<book>[^:]+):(?P<page>-?\d+):(?P<col>-?\d+):(?P<slot>-?\d+)(?P<sub>[ab]{0,2})(?:\.[1-9])?$")
 
 
-from ..web_sha import web_sha  # noqa: E402,F401  （原定义下沉到 guji_manager/web_sha.py）
+from ..web_sha import valid_page_sha, web_sha  # noqa: E402,F401  （原定义下沉到 guji_manager/web_sha.py）
 
 
 def has_alt(sha: str | None) -> bool:
@@ -159,8 +159,11 @@ def frame_of_u(book: str, u: int, memo: dict | None = None, *, cell_of: Callable
             return None
         bbox = tb
     bb = [round(float(x), 2) for x in bbox]
+    cs = valid_page_sha(sha)
+    if sha and not cs and miss is not None:
+        miss.append(f"u{u}（{cell}）页状态戳不合规（{str(sha)[:24]}…），未写入 cells_sha")
     out = {"space": SPACE, "bbox": bb,
-           **({"wh": wh} if wh else {}), **({"cells_sha": web_sha(sha)} if sha else {}), "by": "u"}
+           **({"wh": wh} if wh else {}), **({"cells_sha": cs} if cs else {}), "by": "u"}
     if wh:                                                    # cord 同一套坐标（左上原点）：x＝W−x1（GM2 12-24，GM4 落字前比对用）
         out["xywh"] = [round(wh[0] - bb[2], 2), bb[1], round(bb[2] - bb[0], 2), round(bb[3] - bb[1], 2)]
         out["xywh_space"] = "cord_page_px@top-left"
