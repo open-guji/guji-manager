@@ -118,3 +118,16 @@ def test_keep_live_drops_archived_books(monkeypatch, capsys):
     monkeypatch.setattr(A, "load", lambda conn=None: {"b1": {"ws": "b1", "book": "b1", "archived_at": AT}})
     assert A.keep_live(["a", "b1", "c"]) == ["a", "c"]
     assert "已归档，跳过：b1" in capsys.readouterr().err
+
+
+def test_git_books_skipped_by_gates(tmp_path, monkeypatch):
+    monkeypatch.setattr(A, "git_books", lambda conn=None: {"g1"})
+    assert G.git_why("g1") and not G.git_why("b2")
+    out = tmp_path / "out"
+    monkeypatch.setenv("GITHUB_OUTPUT", str(out))
+    monkeypatch.setattr(G, "archived_why", lambda b: "")
+    monkeypatch.setattr(G, "max_seq", lambda b: (_ for _ in ()).throw(AssertionError("不该读票号")))
+    G.main(["check", "g1", "--bypass"])
+    assert out.read_text().splitlines() == ["skip=true"]
+    monkeypatch.setattr(L, "_GIT", {"g1"})
+    assert L.gate("g1") and L.gate("g1") == A.GIT_SKIP_WHY

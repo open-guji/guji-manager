@@ -71,3 +71,16 @@ def keep_live(books: list[str], conn=None) -> list[str]:
         print(f"[archived] 已归档，跳过：{' '.join(gone)}", file=sys.stderr, flush=True)
     return [b for b in books if b not in arch]
 
+
+
+GIT_SKIP_WHY = "书仓为真源（git 模式），定时任务读不到它的书仓，跳过；请在这本书自己的会话里带书仓跑（12-31 Sheldon：每个会话在自己项目里跑）"
+
+
+def git_books(conn=None) -> set[str]:
+    """中心库 ``db_meta`` 里登记为「书仓为真源」的工作区号（``guji db git-register`` 写的 ``git_ws:<ws>``）；读不到返回空集（照跑）。"""
+    try:
+        rows = _conn(conn).execute("SELECT key FROM db_meta WHERE key LIKE 'git_ws:%'").fetchall()
+    except (Exception, SystemExit) as e:  # noqa: BLE001 —— 同 load：读不到不能让所有书停摆
+        print(f"[archived] 读不到 git 模式登记（{type(e).__name__}: {str(e)[:200]}），照跑", flush=True)
+        return set()
+    return {r[0][len("git_ws:"):] for r in rows}

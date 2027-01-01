@@ -896,5 +896,7 @@ def write_outputs(res: dict, vols: list[str], out: Path, overlays: list[str], ce
     summary = {"vols": vols, "n_p0": sum(h.tier == P0 for h in hits), "n_p1": sum(h.tier == P1 for h in hits),
                "coverage": res["coverage"], "totals": res["totals"], "cq": res["cq"], "pending_split": cells_split, "common3": res.get("common3"),
                "skipped": sorted({f"{v}:{s}" for v, d in res["coverage"].items() for s, c in d.items() if c["status"] == "skipped"})}
+    if "pages_filter" in res:
+        summary["pages_filter"] = res["pages_filter"]
     (out / "summary.json").write_text(json.dumps(summary, ensure_ascii=False, indent=1), encoding="utf-8")
     (out / "report.md").write_text(render_report(res, vols, overlays, cells_split), encoding="utf-8")

@@ -167,11 +167,14 @@ def page_sha_not_in_ledger(v: dict, vol: str | None, ledger_sha: dict | None) ->
         page = int(str(v.get("a") or "").split(":")[0])
     except ValueError:
         return None
-    us = ledger_sha[vol].get(page, {}).get(ps)
-    if us is None:
+    from .web_sha import resolve_ledger_page_sha
+    page_map = ledger_sha[vol].get(page, {})
+    hit = resolve_ledger_page_sha(ps, page_map)
+    if hit is None:
         return f"页状态账里没有（page_sha={ps[:24]}，第 {page} 页；投票当时的切分没入账，不借现行格）"
+    us = page_map[hit]
     if isinstance(v.get("u"), int) and v["u"] not in us:
-        return f"页状态账里这一行没有 u={v['u']}（page_sha={ps[:24]}，第 {page} 页）"
+        return f"页状态账里这一行没有 u={v['u']}（page_sha={hit[:24]}，第 {page} 页）"
     return None
 
 
@@ -473,9 +476,9 @@ def event_votes(db, ws: str, batches: list[str], include_ai: bool = False) -> li
         if held(ws, r.get("batch"), r.get("level"), vol=r.get("book"), u=r.get("u"), char=r.get("value")):                  # 暂不落的 AI 批次（AI单格放行.tsv 里的格放过）（tools/dianjiao/ai_hold，QTW 12-22）；人裁不拦
             drop("暂不落AI批次", r)
             continue
-        if r.get("level") == "ai":                                    # AI 批次只落已复核批（已复核批.tsv，GM3/QTW 登记）；原先只靠调用方自觉，zuzi 69 格 12-23 就这样落进书文（GM2 12-24）
-            from .ai_hold import is_reviewed
-            if not is_reviewed(ws, r.get("batch")):
+        if r.get("level") == "ai":                                    # AI 级优先认结构化自证（basis_class 等，如 3a 文意裁定）；历史无依据老批仍只认已复核批或本书自审
+            from .ai_hold import ai_auto_landable, is_reviewed
+            if not is_reviewed(ws, r.get("batch")) and not ai_auto_landable(ws, r)[0]:
                 from .ai_hold import self_reviewed
                 _ok_sr, _ = self_reviewed(ws, str(r["book"]), r.get("u"), str(r.get("shape") or ""), key=r.get("k"), p=r.get("pj"))
                 if not _ok_sr:                                       # 书线本书自审登记的格（默认关，GUJI_SELF_REVIEW=1）：只放清单里的格，记 ai 级
@@ -1567,10 +1570,10 @@ def route_event_vote(v: dict, prior: dict, owner_prior: dict, led_u, ai_cards: d
 
 
 def cell_is_selfrev(ws: str, c: dict) -> bool:
-    """点名表（--cell-file）的一格是不是靠本书自审放行的：AI 级、且批没登进已复核批（_run 前面已核过它在自审清单里）。点名路径也打 ``_selfrev``，
+    """点名表（--cell-file）的一格是不是靠本书自审放行的：AI 级、既没登进已复核批也不满足结构化自证 ai_auto_landable（_run 前面已核过它在自审清单里）。点名路径也打 ``_selfrev``，
     和 --from-batch 过同一段 ``route_event_vote``（不盖人裁、不盖读者票）。"""
-    from .ai_hold import is_reviewed
-    return bool(c.get("level") == "ai" and not (c.get("batch") and is_reviewed(ws, c["batch"])))
+    from .ai_hold import ai_auto_landable, is_reviewed
+    return bool(c.get("level") == "ai" and not (c.get("batch") and is_reviewed(ws, c["batch"])) and not ai_auto_landable(ws, c)[0])
 
 
 def cell_file_nod(ws: str, v: dict, vol, cur: str) -> dict | None:
@@ -1671,12 +1674,13 @@ def _run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vo
     undone_pairs: list[dict] = []
     res_undo: list = []
     if cell_votes:                       # 各书线点名的格（册, u, 字）直接落：不读库票、不写事件；字仍过 canon，u 要在身份账里（GM2 12-22，SJ 13 格）
-        from .ai_hold import is_reviewed, self_reviewed
+        from .ai_hold import ai_auto_landable, is_reviewed, self_reviewed
         _unrev = sorted({c.get("batch") or "(没写批)" for c in cell_votes if c["level"] == "ai" and not (c.get("batch") and is_reviewed(ws, c["batch"]))
+                         and not ai_auto_landable(ws, c)[0]
                          and not self_reviewed(ws, str(c.get("vol") or c.get("book") or ""), c.get("u"), str(c.get("char") or ""), key=c.get("a"), p=c.get("pj"))[0]})
-        if _unrev:                       # 与 --from-batch 同口径：AI 级点名也只落已复核批（12-24，gm2-lacuna-fill-1224 160 格没复核就落了）；人裁级不受影响
-            raise SystemExit(f"点名表有 AI 级的格，批未复核，不落：{_unrev[:5]}。AI 级必须写「批」列，且该批已登进 tools/dianjiao/ai_hold/已复核批.tsv"
-                             f"（列：ws<TAB>批名<TAB>复核人<TAB>日期<TAB>备注；复核人写看过的人，GM3／各书线复核后登记）。人的判断用 级别=human 并写出处。")
+        if _unrev:                       # 与 --from-batch 同口径：无结构化自证依据的 AI 级点名仍只落已复核批；人裁级不受影响
+            raise SystemExit(f"点名表有 AI 级的格，批未复核，不落：{_unrev[:5]}。AI 级须带结构化 basis_class（如文意＋引句），或写「批」列并登进 tools/dianjiao/ai_hold/已复核批.tsv"
+                             f"（列：ws<TAB>批名<TAB>复核人<TAB>日期<TAB>备注）。人的判断用 级别=human 并写出处。")
         now = int(time.time() * 1000)
         rows = votes = [{"item": f"cell-{c['vol']}-u{int(c['u'])}", "vol": str(c["vol"]), "a": c.get("a", ""), "u": int(c["u"]), "char": c["char"],
                          "_level": c["level"], "choice": "char", "_from_event": True, "_no_event": True, "ts": now,
@@ -1952,8 +1956,9 @@ def _run(text_id: str, *, apply: bool = False, items: set[str] | None = None, vo
                 slow["以图代字格"] += 1
                 continue
             v["_bt_a"] = cell["a"]
-            from .ai_hold import is_reviewed as _isrev
-            if v.get("_selfrev") or (v.get("_cell_file") and v.get("_cf_level") == "ai" and not _isrev(ws, v.get("_cf_batch"))):   # 本书自审登记的格：登记的现字要与书文现字一致（换包／改字后过期就不落）
+            from .ai_hold import ai_auto_landable as _aial, is_reviewed as _isrev
+            if v.get("_selfrev") or (v.get("_cell_file") and v.get("_cf_level") == "ai" and not _isrev(ws, v.get("_cf_batch"))
+                                     and not _aial(ws, {"batch": v.get("_cf_batch"), "vol": v.get("vol"), "u": v.get("u"), "char": v.get("char"), "a": v.get("a"), "basis_class": v.get("_cf_basis_class"), "basis_note": v.get("_cf_basis_note"), "extra": v.get("pj")})[0]):   # 本书自审登记的格：登记的现字要与书文现字一致（换包／改字后过期就不落）
                 from .ai_hold import self_reviewed
                 _ok_sr, _why_sr = self_reviewed(ws, str(v.get("vol")), v.get("u"), str(v.get("char") or ""), key=v.get("a"), cur=cell.get("c"), p=v.get("pj"))
                 if not _ok_sr:

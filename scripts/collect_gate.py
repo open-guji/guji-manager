@@ -104,6 +104,12 @@ def archived_why(book: str) -> str:
         return ""
 
 
+def git_why(book: str) -> str:
+    """非空＝这本书以书仓为真源（中心库 db_meta 有 git_ws:<书>）：Actions 里没有它的书仓，读不到账，整本跳过；手动、全量、演练也跳过。"""
+    from guji_manager.datastore import archived
+    return archived.GIT_SKIP_WHY if book in archived.git_books() else ""
+
+
 def _emit(lines: str) -> None:
     out = os.environ.get("GITHUB_OUTPUT")
     if out:
@@ -112,7 +118,7 @@ def _emit(lines: str) -> None:
 
 
 def cmd_check(book: str, bypass: bool = False) -> int:
-    why = archived_why(book)
+    why = archived_why(book) or git_why(book)
     if why:
         print(f"[collect-gate] {book}：{why}", flush=True)
         _emit("skip=true\n")

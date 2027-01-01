@@ -4,6 +4,11 @@
 
 ## [Unreleased]
 
+## [0.8.235] - 2027-01-01
+
+- PATCH（1-01）：git 模式的书（db_meta `git_ws:*`）：定时收单票号闸和 land-web 循环跳过（Actions 里没有它们的书仓）；新增 `archived.git_books()`。
+- PATCH（12-31，GM）：`guji pipeline seg hardgate <册> --from-audit <seg audit 输出目录> --pack X` 直接记检测函数口径证据：整册扫 tail_overrun／unboxed／straddle／cellq，P0 列进 --allow 或修掉重扫才过，不用手抄数字。
+
 ## [0.8.234] - 2026-12-31
 
 > 发版说明：新增 git 模式（书仓为真源，Sheldon 12-31 定）。只对 workspace.yaml 写了 `storage: git` 的工作区生效，其余书行为不变；执行机行为不变。

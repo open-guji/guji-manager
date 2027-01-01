@@ -85,14 +85,17 @@ def plan_restamp(store, book: str, frame_of=None, pages: set[int] | None = None)
             continue
         ms: list = []
         box = frame_of(book, u, memo, miss=ms)
-        if box is None or not box.get("cells_sha"):
-            miss.append((r, ms[0] if ms else "取不到框／页状态戳"))
+        from ..web_sha import valid_page_sha
+        cs = valid_page_sha(box.get("cells_sha")) if box is not None else None
+        if box is None or not cs:
+            why_m = ms[0] if ms else ("页状态戳不合规（未通过白名单校验）" if box is not None and box.get("cells_sha") else "取不到框／页状态戳")
+            miss.append((r, why_m))
             continue
         old = (r.get("box") or {}).get("cells_sha") or (r.get("doc") or {}).get("page_sha")
-        if old and old != box["cells_sha"]:
-            stale.append((r, f"条目的戳 {str(old)[:12]}… 与现行 {box['cells_sha'][:12]}… 不同（开卡后换过切分），不补"))
+        if old and old != cs:
+            stale.append((r, f"条目的戳 {str(old)[:12]}… 与现行 {cs[:12]}… 不同（开卡后换过切分），不补"))
             continue
-        todo.append((r, box, box["cells_sha"]))
+        todo.append((r, {**box, "cells_sha": cs}, cs))
     return todo, miss, stale
 
 

@@ -14,8 +14,10 @@
 """
 from __future__ import annotations
 
+import csv
 import json
 import os
+import shutil
 import time
 from pathlib import Path
 
@@ -138,6 +140,60 @@ def record_detectors(ws, book: str, *, pack: str, cq_scanned_cells: int, cq_min:
     p = evidence_path(ws, book)
     p.parent.mkdir(parents=True, exist_ok=True)
     p.write_text(json.dumps(ev, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+    return ev
+
+
+#: --from-audit 必须整册扫过的扫描器（框外墨／截字／整页错半列／cut-gate 字框质量分）
+AUDIT_REQUIRED = ("tail_overrun", "unboxed", "straddle", "cellq")
+
+
+def record_from_audit(ws, book: str, audit_dir, *, pack: str, allow=None, look_note: str = "", by: str = "") -> dict:
+    """从 ``guji pipeline seg audit`` 的输出目录记检测函数口径证据，数字不用手抄。
+
+    只认整册扫描（带 ``--pages`` 的不认）；``AUDIT_REQUIRED`` 里缺一个、或有页缺原图／缺 cell_shrink，记成「没扫」（不过）。
+    P0 命中要么看图后列进放行清单（``allow``，同 seg premain），要么修掉重扫；放行过命中时必须写 ``look_note``。"""
+    d = Path(audit_dir)
+    sp, hp, cqf = d / "summary.json", d / "hits.tsv", d / f"cellq-{book}.tsv"
+    if not sp.is_file() or not hp.is_file():
+        raise SystemExit(f"❌ --from-audit {d}：缺 summary.json／hits.tsv（要 guji pipeline seg audit 的输出目录）")
+    sm = json.loads(sp.read_text(encoding="utf-8"))
+    cov = (sm.get("coverage") or {}).get(book)
+    if cov is None:
+        raise SystemExit(f"❌ --from-audit {d}：里面没有册 {book}（有：{'、'.join(sm.get('vols') or [])}）")
+    if "pages_filter" not in sm:
+        raise SystemExit(f"❌ --from-audit {d}：旧版 seg audit 的输出看不出扫了几页，请重跑")
+    if sm["pages_filter"]:
+        raise SystemExit(f"❌ --from-audit {d}：这次只扫了第 {sm['pages_filter']} 页，证据要整册")
+    allow = allow or set()
+    with hp.open(encoding="utf-8", newline="") as f:
+        p0 = [r for r in csv.DictReader(f, delimiter="\t") if r["册"] == book and r["分档"] == "P0"]
+
+    def allowed(r) -> bool:
+        return any(a[0] in (book, f"vol{book}") and a[1] in ("*", r["页"]) and a[2] in ("*", r["列"]) for a in allow)
+
+    dets = []
+    for name in sorted(set(AUDIT_REQUIRED) | set(cov)):
+        c = cov.get(name) or {}
+        why = c.get("why", "")
+        full = c.get("status") == "ran" and c.get("pages", 0) > 0 and "缺原图" not in why and "缺 cell_shrink" not in why
+        if name not in AUDIT_REQUIRED and not full:
+            continue                                     # 选扫的扫描器没扫成不算缺
+        mine = [r for r in p0 if r["扫描器"] == name]
+        dets.append({"name": name, "scanned": c.get("pages", 0) if full else 0, "hits": len(mine), "handled": sum(map(allowed, mine))})
+    left = sorted({(int(r["页"]), int(r["列"])) for r in p0 if not allowed(r)})
+    note = look_note.strip()
+    if not note and not p0:
+        note = "扫描器 P0 零命中"
+    cq_ran = (cov.get("cellq") or {}).get("status") == "ran" and cqf.is_file()
+    if cq_ran:
+        dst = gate_dir(ws) / "cq" / f"{book}.tsv"
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(cqf, dst)
+    ev = record_detectors(ws, book, pack=pack, cq_scanned_cells=(sm.get("totals") or {}).get(book, 0) if cq_ran else 0, cq_min=0.5,
+                          cq_hits=((sm.get("cq") or {}).get(book) or {}).get("ge05"), detectors=dets, open_hits=len(left),
+                          look_note=note, by=by)
+    ev["open_cols"] = [f"{book}:{p}:{c}" for p, c in left]
+    evidence_path(ws, book).write_text(json.dumps(ev, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
     return ev
 
 

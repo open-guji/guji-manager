@@ -589,19 +589,28 @@ def _frame_added(a, ws, store, done, us, by) -> None:
     except Exception as e:  # noqa: BLE001 —— 框是附带信息，取不到不挡挂卡
         print(f"ⓘ 页图框没取到，卡上不带框（{type(e).__name__}: {e}）", file=sys.stderr)
         return
+    from .web_sha import valid_page_sha
     n = 0
+    bad_sha = 0
     for r in done:
         box = boxes.get(P.norm_cell(r["cell"]))
         if not box:
             continue
+        raw_cs = box.get("cells_sha")
+        cs = valid_page_sha(raw_cs)
+        if raw_cs and not cs:
+            box = {k: v for k, v in box.items() if k != "cells_sha"}
+            bad_sha += 1
         extra = {"box": box}
-        if box.get("cells_sha"):
-            extra["page_sha"] = box["cells_sha"]
+        if cs:
+            extra["page_sha"] = cs
         cur = store.items[r["id"]]
-        if extra.get("page_sha"):
-            extra["doc"] = {**(cur.get("doc") or {}), "page_sha": extra["page_sha"]}      # doc 里也留一份（Web 12-24）
+        if cs:
+            extra["doc"] = {**(cur.get("doc") or {}), "page_sha": cs}      # doc 里也留一份（Web 12-24）
         store.put(cur, op="frame", by=by, why="手挂卡带页图框（按 u，现行切分）", **extra)
         n += 1
+    if bad_sha:
+        print(f"⚠ {bad_sha} 张卡的页状态戳不合规（未通过白名单校验），已省略 page_sha／cells_sha", file=sys.stderr)
     miss = len(done) - n
     print(f"ⓘ 页图框：{n}/{len(done)} 张卡带了框" + (f"（{miss} 张没取到，原因多半是本机没有该册现行产物或账里没有这个 u）" if miss else ""), file=sys.stderr)
 

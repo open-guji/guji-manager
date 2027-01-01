@@ -385,6 +385,56 @@ def is_reviewed(ws: str, batch: str | None) -> bool:
     return str(batch) in rb or base_batch(batch) in rb
 
 
+def ai_auto_landable(ws: str, r: dict | None) -> tuple[bool, str]:
+    """结构化 AI 裁定（如 3a 文意裁定）是否可免登 ``已复核批.tsv`` 自动认领。
+
+    只替代「按批名手动登记白名单」这一层；``暂不落AI批次.tsv`` 黑名单、``AI不落格.tsv``、
+    ``撤放行格.tsv``、``ai_overwrite_hold``（GUJI-886）、人裁永远优先、开卡时间闸等照旧生效。
+    无合法 ``basis_class`` 的历史老批仍须走 ``已复核批.tsv``。
+    """
+    if not isinstance(r, dict):
+        return False, "决定行不是对象"
+    batch = r.get("batch")
+    vol = r.get("book") or r.get("vol")
+    u = r.get("u")
+    ch = str(r.get("shape") or r.get("value") or r.get("char") or "")
+    key = r.get("k") or r.get("cell_key") or r.get("cellKey") or r.get("a") or ""
+    if held(ws, batch, "ai", vol=vol, u=u, char=ch):
+        return False, "命中暂不落AI批次黑名单"
+    pj = r.get("pj") if "pj" in r else r.get("extra")
+    if isinstance(pj, str):
+        try:
+            pj = json.loads(pj)
+        except ValueError:
+            pj = {}
+    pj = pj if isinstance(pj, dict) else {}
+    ev_p = (pj.get("_ev") or {}).get("p") if isinstance(pj.get("_ev"), dict) else {}
+    ev_p = ev_p if isinstance(ev_p, dict) else {}
+    cls = pj.get("basis_class") or ev_p.get("basis_class") or r.get("basis_class")
+    if not BC.valid_class(cls):
+        return False, "缺少合法 basis_class（历史老批须登已复核批）"
+    basis_note = str(pj.get("basis_note") or ev_p.get("basis_note") or r.get("basis_note") or "")
+    if cls == BC.WENYI:
+        if not _QUOTE_RE.search(basis_note):
+            return False, "文意类缺少原文引句「…」（≥4 字）"
+    elif cls == BC.USER_RULE:
+        if not basis_note.strip():
+            return False, "用户定口径缺少依据出处"
+    elif cls in (BC.REF_SAME, BC.MACHINE_SAME):
+        ref = pj.get("ref") or ev_p.get("ref")
+        mach = pj.get("machine") or ev_p.get("machine")
+        if not ch or not basis_class_backed(cls, ch, ref, mach, basis_note):
+            return False, f"{cls} 缺少匹配的目标字依据"
+    if is_jiazhu_key(key) and jiazhu_ai_paused():
+        if jiazhu_ai_hard_stop():
+            return False, "夹注格(a/b)AI全停"
+        ok_jz, why_jz = (jiazhu_batch_cell_ok(ch, pj, batch=batch) if jiazhu_batch_open(batch)
+                         else jiazhu_ai_allowed(ch, pj))
+        if not ok_jz:
+            return False, why_jz
+    return True, f"structured:{cls}"
+
+
 def held_vols(ws: str) -> dict[str, str]:
     """暂缓册 {册: 原因}：账校准登记表里 机制=skip_vol_hold、状态=暂停 的行（覆盖对象＝册号；12-27 起不再读 暂缓册.tsv）。"""
     from . import account_registry as _R

@@ -4,7 +4,7 @@ from guji_manager.review import item_frame as F
 
 def _frame(cord, now, miss):
     return F.frame_of_u("30", 7, {}, cell_of=lambda u, b: "30:123:2:4",
-                        index_of=lambda b, p: ({(2, 4, ""): ([10, 20, 60, 90], "char")}, "abc", [100, 200], {}),
+                        index_of=lambda b, p: ({(2, 4, ""): ([10, 20, 60, 90], "char")}, "a" * 64 + "+" + "b" * 64, [100, 200], {}),
                         meta_of=lambda b, p: {"page_img_sha": "a" * 64},
                         cord_sha=lambda v, p: cord, now_sha=lambda v, p: now, miss=miss)
 
