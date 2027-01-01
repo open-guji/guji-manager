@@ -167,11 +167,14 @@ def page_sha_not_in_ledger(v: dict, vol: str | None, ledger_sha: dict | None) ->
         page = int(str(v.get("a") or "").split(":")[0])
     except ValueError:
         return None
-    us = ledger_sha[vol].get(page, {}).get(ps)
-    if us is None:
+    from .web_sha import resolve_ledger_page_sha
+    page_map = ledger_sha[vol].get(page, {})
+    hit = resolve_ledger_page_sha(ps, page_map)
+    if hit is None:
         return f"页状态账里没有（page_sha={ps[:24]}，第 {page} 页；投票当时的切分没入账，不借现行格）"
+    us = page_map[hit]
     if isinstance(v.get("u"), int) and v["u"] not in us:
-        return f"页状态账里这一行没有 u={v['u']}（page_sha={ps[:24]}，第 {page} 页）"
+        return f"页状态账里这一行没有 u={v['u']}（page_sha={hit[:24]}，第 {page} 页）"
     return None
 
 

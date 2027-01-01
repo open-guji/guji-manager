@@ -364,12 +364,13 @@ def test_cli_add_frames_added_cards_with_box_and_page_sha(tmp_path, monkeypatch,
     s = P.ItemStore.open(tmp_path, "995ejelvk0", "004")
     a = s.add("3:1:2", {"note": "x"}, by="t", why="w", src="human:t", u=77, reopen=True)
     b = s.add("3:1:3", {"note": "y"}, by="t", why="w", src="human:t", u=78, reopen=True)
-    box = {"space": "raw_page_px@top-right", "bbox": [1, 2, 3, 4], "wh": [100, 200], "cells_sha": "sha9", "by": "u"}
+    valid_sha = "9" * 64 + "+" + "8" * 64
+    box = {"space": "raw_page_px@top-right", "bbox": [1, 2, 3, 4], "wh": [100, 200], "cells_sha": valid_sha, "by": "u"}
     monkeypatch.setattr(land, "frames_of", lambda book, us: {P.norm_cell("3:1:2"): box})
     ns = argparse.Namespace(book="4")
     C._frame_added(ns, None, s, [a, b], {}, "t")
     ra, rb = s.items[a["id"]], s.items[b["id"]]
-    assert ra["box"] == box and ra["page_sha"] == "sha9" and ra["id"] == a["id"] and ra["doc"]["note"] == "x"
+    assert ra["box"] == box and ra["page_sha"] == valid_sha and ra["id"] == a["id"] and ra["doc"]["note"] == "x"
     assert "box" not in rb and rb["u"] == 78
     assert "1/2" in capsys.readouterr().err
     _waive.test_off(monkeypatch, "GUJI_ITEM_BOX")
