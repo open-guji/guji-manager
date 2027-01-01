@@ -23,3 +23,36 @@ def test_rows_skip_unmeasured():
     stats = {("read_3a", "ref_disagree_rate"): S(value=None, unit="rate", text="", detail=None),
              ("read_3a", "same_rate"): S(value=0.5, unit="rate", text="", detail=None)}
     assert [r[3] for r in rows(stats, "99k3i35yww", "4")] == ["same_rate"]
+
+
+def _wire(monkeypatch, tmp_path, fetch):
+    from guji_manager.eval import read_progress as RP
+    wrote = []
+    monkeypatch.setattr("guji_manager.datastore.packs.fetch_products", fetch)
+    monkeypatch.setattr("guji_manager.online_lists.ident", lambda book, ws=None: ("988x", "05"))
+    monkeypatch.setattr("guji_manager._cv.eval_read_stats", S(read_stats=lambda d: {("read_3a", "same_rate"): S(value=0.5, unit="rate", text="", detail=None)}), raising=False)
+    monkeypatch.setattr(RP, "write", lambda rs: wrote.extend(rs))
+    monkeypatch.delenv("GUJI_READ_PROGRESS", raising=False)
+    return RP, wrote
+
+
+def test_on_promote_writes_from_pack(monkeypatch, tmp_path):
+    seen = {}
+
+    def fetch(book, dest, label, steps=None):
+        seen.update(book=book, label=label, steps=steps)
+    RP, wrote = _wire(monkeypatch, tmp_path, fetch)
+    RP.on_promote("05", "lbl", "/ws")
+    assert seen["label"] == "lbl" and "glyph_match" in seen["steps"] and "align_ref" in seen["steps"]
+    assert [(r[0], r[1], r[3]) for r in wrote] == [("988x", "05", "same_rate")]
+    monkeypatch.setenv("GUJI_READ_PROGRESS", "0")
+    RP.on_promote("05", "lbl", "/ws")
+    assert len(wrote) == 1
+
+
+def test_on_promote_never_raises(monkeypatch, tmp_path, capsys):
+    def boom(*a, **k):
+        raise SystemExit("取不到包")
+    RP, wrote = _wire(monkeypatch, tmp_path, boom)
+    RP.on_promote("05", "lbl", "/ws")
+    assert not wrote and "标 main 不受影响" in capsys.readouterr().err

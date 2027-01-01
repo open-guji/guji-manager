@@ -124,7 +124,9 @@ def _rows(conn, t: str, cols: list[str], ws: str, page: int = 2000, books: list[
     else:
         cond, args = "ws = ?", [ws]
     while True:
-        rs = _q(conn, f'SELECT rowid, {sel} FROM "{t}" WHERE {cond} AND rowid > ? ORDER BY rowid LIMIT {page}', [*args, last])
+        # 别名不能省：表有 INTEGER PRIMARY KEY（decision_void_log.seq）时裸 rowid 的列名就是那一列的名字，经 Worker 按列名收成
+        # 字典会和它撞成一列，导出的行少一格（2026-12-31 殿本归档的 decision_void_log 就少了 seq）
+        rs = _q(conn, f'SELECT rowid AS "__rowid", {sel} FROM "{t}" WHERE {cond} AND rowid > ? ORDER BY rowid LIMIT {page}', [*args, last])
         if not rs:
             return
         for r in rs:
@@ -189,6 +191,22 @@ def verify_archive(store, prefix: str) -> dict:
     return res
 
 
+def _stored_cols(conn, store, prefix: str, t: str, m: dict) -> list[str]:
+    """归档行里实际有的列。一般就是 manifest 的 ``cols``；旧导出在有 INTEGER PRIMARY KEY 的表上少了那一列（见 ``_rows``），
+    这时去掉它：恢复时由库重新编号（行按原次序存，次序不变）。对不上又不是这种情形就报错，不猜。"""
+    cols = list(m["cols"])
+    if not m["rows"]:
+        return cols
+    _, lines = _read_gz(store, _k(prefix, f"{t}.jsonl.gz"))
+    n = len(json.loads(lines[0]))
+    if n == len(cols):
+        return cols
+    pk = [r[1] for r in _q(conn, f'PRAGMA table_xinfo("{t}")') if r[5] and str(r[2]).upper() == "INTEGER"]
+    if len(pk) == 1 and pk[0] in cols and n == len(cols) - 1:
+        return [c for c in cols if c != pk[0]]
+    raise ValueError(f"{t}：归档每行 {n} 列，manifest 写 {len(cols)} 列，对不上，不恢复")
+
+
 def restore_book(conn, store, prefix: str, *, commit=None) -> dict:
     """把归档灌回 conn（INSERT OR REPLACE，可重复跑），再按库里现状重算行数与哈希核对 manifest。返回 {表: 'ok'|原因}。"""
     bad = {t: r for t, r in verify_archive(store, prefix).items() if r != "ok"}
@@ -202,7 +220,13 @@ def restore_book(conn, store, prefix: str, *, commit=None) -> dict:
         m = man[t]
         if not m["rows"]:
             continue
-        cols = m["cols"]
+        cols = _stored_cols(conn, store, prefix, t, m)
+        if len(cols) < len(m["cols"]):                # 没有主键列可认重：已灌过就跳过，半截的停下，不重复插
+            have = sum(1 for _ in _rows(conn, t, cols, ws, books=books))
+            if have == m["rows"]:
+                continue
+            if have:
+                raise ValueError(f"{t}：库里已有 {have} 行、归档 {m['rows']} 行，归档缺主键列分不清哪些灌过，不恢复")
         sql = f'INSERT OR REPLACE INTO "{t}" ({", ".join(chr(34) + c + chr(34) for c in cols)}) VALUES ({", ".join("?" * len(cols))})'
         _, lines = _read_gz(store, _k(prefix, f"{t}.jsonl.gz"))
         for i in range(0, len(lines), 500):
@@ -214,7 +238,7 @@ def restore_book(conn, store, prefix: str, *, commit=None) -> dict:
     for t in order:
         m = man[t]
         h = n = 0
-        for r in _rows(conn, t, m["cols"], ws, books=books):
+        for r in _rows(conn, t, _stored_cols(conn, store, prefix, t, m), ws, books=books):
             h = (h + int.from_bytes(hashlib.sha256(_line(r)).digest(), "big")) % _M
             n += 1
         res[t] = "ok" if (n == m["rows"] and format(h, "064x") == m["sum_sha256"]) else f"行数 {n}/{m['rows']}，哈希{'对' if format(h, '064x') == m['sum_sha256'] else '不对'}"
