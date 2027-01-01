@@ -129,7 +129,20 @@ def pinned_cv(conn, ws: str, book: str) -> str | None:
     return str(v) if v else None
 
 
-def run(*, submit: bool = False, cv: str | None = None, by: str = "GM2", say=print) -> dict:
+#: 自检暂时不碰的书（书 ID）。01-01 汉书 23 张 uidsync 单（#33201–#33227）全部必败（blocked_retire／旧账框平移／作废号复活），
+#: 「让 GM2b–2d 真正起作用」线在修汉书 22 册的账，这期间自检不再提单，免得反复交必败单、或和那条线同时写账；
+#: 修完后删这一项（或用环境变量 GUJI_UID_AUDIT_SKIP 覆盖：逗号分隔的书 ID，设成空串＝不跳过任何书）。
+SKIP_BOOKS_DEFAULT = ("988g89tszv",)
+
+
+def skip_books() -> set[str]:
+    raw = os.environ.get("GUJI_UID_AUDIT_SKIP")
+    if raw is None:
+        return set(SKIP_BOOKS_DEFAULT)
+    return {x.strip() for x in raw.split(",") if x.strip()}
+
+
+def run(*, submit: bool = False, cv: str | None = None, by: str = "GM", say=print) -> dict:
     from ..datastore import d1conn
     from ..datastore.packs import _client
     conn = d1conn.connect()
@@ -141,7 +154,11 @@ def run(*, submit: bool = False, cv: str | None = None, by: str = "GM2", say=pri
     from ..datastore import archived, gitmode          # git 模式的书账在书仓（12-31）：本机带着它的书仓才审
     wss = gitmode.audit_scope(wss, archived.git_books(conn), say)
     gaps = []
+    skip = skip_books()
     for ws in wss:
+        if book_id_of(ws) in skip:
+            say(f"跳过 {ws}：这本书暂不自检（audit.SKIP_BOOKS_DEFAULT／GUJI_UID_AUDIT_SKIP），等负责的线修完放开")
+            continue
         for m in missing(conn, src, ws):
             v = promoted_by(src, ws, m)
             m["manager_version"] = v
@@ -286,7 +303,7 @@ def _inflight(S, conn, book_id: str, book: str, h: str) -> dict | None:
     return None
 
 
-def submit_jobs(gaps: list[dict], *, cv: str | None = None, by: str = "GM2", say=print,
+def submit_jobs(gaps: list[dict], *, cv: str | None = None, by: str = "GM", say=print,
                 resolve=None) -> list[dict]:
     """给缺账的册交 uidsync 单。``cv`` 不给就按册用产出 main 包的那版（``cv_for``），给了就一律用它。"""
     from ..jobs import spec as SP
@@ -302,7 +319,8 @@ def submit_jobs(gaps: list[dict], *, cv: str | None = None, by: str = "GM2", say
             spec = SP.normalize({"kind": "uidsync", "book": m["book"], "cv": cv or cv_for(m["label"], resolve=resolve,
                                                                         pinned=m.get("pinned_cv"), ws=m["ws"]),
                                  "base": m["label"],
-                                 "ws_glob": f"{bid}-*", "why": "字格身份账自检：main 包没入账"})
+                                 "ws_glob": f"{bid}-*",
+                                 "why": "字格身份账自检：main 包没入账（来源：执行方空闲时自动自检 guji uid audit --submit，非人工提交；失败单请告诉 GM）"})
             h = SP.spec_hash(spec)
             n_fail = _recent_failures(S, conn, bid, m["book"], h)
             if n_fail >= FAIL_COOLDOWN_N:

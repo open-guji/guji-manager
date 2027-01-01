@@ -81,3 +81,12 @@ def test_need_human_same_base_blocks_for_30_days_but_other_base_only_12h():
     assert audit._need_human_failures(s, None, "bid", "5", base="L2") == 0   # 换了 main 包标签就放行
     assert audit._need_human_failures(s, None, "bid", "5") == 0
     assert audit._need_human_failures(_S([r("L1", 24 * 40)]), None, "bid", "5", base="L1") == 0
+
+
+def test_skip_books_default_and_env_override(monkeypatch):
+    monkeypatch.delenv("GUJI_UID_AUDIT_SKIP", raising=False)
+    assert audit.skip_books() == {"988g89tszv"}                       # 汉书：修完 22 册账之前自检不提单
+    monkeypatch.setenv("GUJI_UID_AUDIT_SKIP", "")
+    assert audit.skip_books() == set()                                # 设成空串＝放开
+    monkeypatch.setenv("GUJI_UID_AUDIT_SKIP", "a1, b2")
+    assert audit.skip_books() == {"a1", "b2"}
