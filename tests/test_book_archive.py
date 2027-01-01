@@ -107,5 +107,5 @@ def test_borrowers_of_reads_glyph_lib_borrow():
     ])
     got = ba.borrowers_of(con, "96mid1ogzk")
     assert sorted(x["ws"] for x in got) == ["988g3f0wsu", "988g6pbuo3", "98y4ks162q"]
-    assert {x["ws"]: x["scope"] for x in got} == {"988g3f0wsu": "all", "98y4ks162q": "human"}
+    assert {x["ws"]: x["scope"] for x in got} == {"988g3f0wsu": "all", "98y4ks162q": "human", "988g6pbuo3": "human+auto"}
     assert ba.borrowers_of(con, "nobody") == []
