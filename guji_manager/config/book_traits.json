@@ -397,6 +397,7 @@
   "96mid1ogzk": {
    "name": "殿本",
    "traits": {
+    "glyph.frozen_snapshot": {"value": {"owner": "98y4ks162q", "n": 20, "digest": "glyph-4b451e18cd3b4246"}, "source": "12-30 整本归档出中心库（用户定不恢复）；全上古文 g20 清单里借它的条目是整套字形库，CV0 01-01 逐个核过", "date": "2027-01-01"},
     "publish.image_path": {
      "value": "旁车直出",
      "source": "CV0 来信 #179：總目网页由 siku_zongmu_iiif.py 按旁车出图、整页图由切片脚本自传，从没有 guji source cos-tier 的账；GM 12-29 抽核 100 册，manifest 的 bim:cos 地址和矩阵与旁车算出的逐页相同",
