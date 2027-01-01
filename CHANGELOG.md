@@ -4,6 +4,12 @@
 
 ## [Unreleased]
 
+## [0.8.253] - 2027-01-01
+
+> 发版说明：只带 #2631（git 书收单：开收前核推送权限、推库失败标红、**git 模式书仓认得出工作区号**）。0.8.252 及以前在 git 书上，收单补 route 的停落名单闸读 `.central.json` 失败、整批判「未知」跳过，汉书 164 格录入被卡。从 v0.8.252 起只 cherry-pick 这一笔，不带 dev 上当时 CI 红的别线提交。
+
+- git 模式书收单：开收前先核书仓推送权限（没有就整本报错停下，不写人裁）；推库（db sync／书仓 git push）失败时整个收单 job 标红，不再报成功；停落名单检查（consumers）和待审对账（settle_sync）在 git 模式书仓里也认得出工作区号（读 workspace.yaml），不再一律「认不出、跳过」。
+
 ## [0.8.252] - 测试中
 
 - PATCH（1-01，Sheldon-C）：collect-all 推 guji-workspace 书仓改用 PERSONAL_PROFILE_TOKEN（GH_FULL_ACCESS_TOKEN 对该组织只读，git 模式书收单结果推不上去，康熙卡在「有提交没推上去」）；d1-sync-book 同样改用并加推送握手探测。只动 workflow，不含 dev 上其他未发改动。
