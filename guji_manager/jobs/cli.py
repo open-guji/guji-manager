@@ -507,10 +507,14 @@ def _spec_ws(spec: dict) -> str | None:
     for bid, r in SP.WS_REPOS.items():          # 书仓名不一定带书 id（脉经 guji-workspace/mai-jing，01-01 被截成「mai」、误报没有 main 包）
         if r == repo:
             return bid
-    head = repo.rsplit("/", 1)[-1].split("-", 1)[0]
+    name, glob = repo.rsplit("/", 1)[-1], str(spec.get("ws_glob") or "")
+    for n in (name, glob.rstrip("/*-")):        # 老的短名工作区（beixing-guben、siku-zongmu）整名查表，别按连字符截
+        if n in SP.WS_SHORT_IDS:
+            return SP.WS_SHORT_IDS[n]
+    head = name.split("-", 1)[0]
     if re.fullmatch(r"[0-9a-z]{10}", head):
         return head
-    return str(spec.get("ws_glob") or "").split("-", 1)[0].rstrip("*") or head or None
+    return glob.split("-", 1)[0].rstrip("*") or head or None
 
 
 def _base_missing(spec: dict) -> str | None:
