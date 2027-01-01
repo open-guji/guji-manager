@@ -78,11 +78,15 @@ def test_base_probe_gets_book_overrides_merged_with_prep_override(tmp_path, monk
     assert json.loads(seen["env"]["GUJI_BOOK_OVERRIDE"]) == {"cv_version": "0.12.61", "glyph_pin": 20}
 
 
-def _base(tmp_path, cols_by_page):
+def _base(tmp_path, cols_by_page, policy="skip"):
     for pg, cols in cols_by_page.items():
         f = tmp_path / "28" / "column_warp" / f"p{pg:04d}.json"
         f.parent.mkdir(parents=True, exist_ok=True)
         f.write_text(json.dumps({"column_windows": {"columns": cols}}))
+        if policy:
+            g = tmp_path / "28" / "border_detect_gate" / f"p{pg:04d}.json"
+            g.parent.mkdir(parents=True, exist_ok=True)
+            g.write_text(json.dumps({"border_detect_gate": {"page_type": "body", "page_type_policy": policy}}))
     return tmp_path
 
 
@@ -110,3 +114,12 @@ def test_page_with_stale_step_is_not_dropped(tmp_path):
     r = {"ok": False, "stale_pages": [1], "first_stale_step": "column_warp", "steps": {"column_warp": {"stale": [1]}},
          "size_mismatch": {1: [{"col": 1, "product": None, "now": [1, 1]}]}}
     assert BP.ignore_extra_cols_on_empty_base(r, base, "28")["ok"] is False
+
+
+def test_body_page_with_empty_windows_is_still_blocked(tmp_path):
+    """有正文的页（闸 1 不是 skip）column_windows 却为空＝整页漏切，不能当误报放过；闸 1 产物读不到也不放。"""
+    r = {"ok": False, "stale_pages": [1], "first_stale_step": "column_warp", "steps": {},
+         "size_mismatch": {1: [{"col": 1, "product": None, "now": [200, 900]}]}}
+    for policy in ("standard", None):
+        out = BP.ignore_extra_cols_on_empty_base(r, _base(tmp_path / str(policy), {1: []}, policy=policy), "28")
+        assert out["ok"] is False and out["stale_pages"] == [1] and "size_ignored_empty_base" not in out

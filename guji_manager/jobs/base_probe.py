@@ -23,6 +23,32 @@ def pages_arg(s: str | None) -> list[int] | None:
     return out
 
 
+def _gate1_policy(base_root, book: str, page: int):
+    """底包里闸 1（border_detect_gate）这页的 ``page_type_policy``；读不到回 None（调用方按「不是 skip」处理）。"""
+    from pathlib import Path
+    f = Path(base_root) / book / "border_detect_gate" / f"p{page:04d}.json"
+    try:
+        doc = json.loads(f.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+
+    def find(x):
+        if isinstance(x, dict):
+            if "page_type_policy" in x:
+                return x["page_type_policy"]
+            for v in x.values():
+                r = find(v)
+                if r is not None:
+                    return r
+        elif isinstance(x, list):
+            for v in x:
+                r = find(v)
+                if r is not None:
+                    return r
+        return None
+    return find(doc)
+
+
 def ignore_extra_cols_on_empty_base(r: dict, base_root, book: str) -> dict:
     """底包 ``column_windows`` 里一列都没有的页（正文外的页：闸 1 是 skip，column_warp 本来就产出空列表），
     预检照算窗口，把现算的列全当成「多出来的列」报尺寸不符（全上古文 001 的 p1、2、3、7、13、15、43、176，#33254）。
@@ -44,7 +70,8 @@ def ignore_extra_cols_on_empty_base(r: dict, base_root, book: str) -> dict:
             f = Path(base_root) / book / "column_warp" / f"p{pgi:04d}.json"
             try:
                 cols = ((json.loads(f.read_text(encoding="utf-8")).get("column_windows") or {}).get("columns"))
-                empty = cols == []
+                # 还要闸 1（border_detect_gate）判这页 page_type_policy=skip：有正文的页 column_windows 却为空是整页漏切，不能当误报放过
+                empty = cols == [] and _gate1_policy(base_root, book, pgi) == "skip"
             except (OSError, ValueError):
                 empty = False
         if empty:
