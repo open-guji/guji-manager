@@ -201,8 +201,8 @@ jobs:
           path: |
             ~/ws
             ~/.guji-data
-          key: collect-all-${{ contains('99k3i35yww 988g3f0wsu', matrix.book) && 'v8' || 'v7' }}-${{ matrix.book }}-${{ github.run_id }}
-          restore-keys: collect-all-${{ contains('99k3i35yww 988g3f0wsu', matrix.book) && 'v8' || 'v7' }}-${{ matrix.book }}-
+          key: collect-all-${{ contains('99k3i35yww 988g3f0wsu', matrix.book) && 'v10' || 'v9' }}-${{ matrix.book }}-${{ github.run_id }}
+          restore-keys: collect-all-${{ contains('99k3i35yww 988g3f0wsu', matrix.book) && 'v10' || 'v9' }}-${{ matrix.book }}-
       - name: book-text 有缓存就只取 dev
         id: bt
         if: steps.gate.outputs.skip != 'true'
@@ -338,13 +338,13 @@ jobs:
           du -sm ~/ws/* 2>/dev/null | sort -rn | head -5 | sed "s/^/[缓存体积 ws ${{ matrix.book }}] /"
           du -sm ~/.guji-data/*/* 2>/dev/null | sort -rn | head -5 | sed "s/^/[缓存体积 data ${{ matrix.book }}] /"
       - name: 存跨轮缓存
-        if: success() && steps.gate.outputs.skip != 'true'
+        if: success() && steps.gate.outputs.skip != 'true' && !(inputs.collect_dry || inputs.dry_run)   # 演练不存：演练在书仓缓存里留未提交的 feedback/bindings，下一趟真收被「没推上去的改动」拦下（01-01 康熙）
         uses: actions/cache/save@v4
         with:
           path: |
             ~/ws
             ~/.guji-data
-          key: collect-all-${{ contains('99k3i35yww 988g3f0wsu', matrix.book) && 'v8' || 'v7' }}-${{ matrix.book }}-${{ github.run_id }}
+          key: collect-all-${{ contains('99k3i35yww 988g3f0wsu', matrix.book) && 'v10' || 'v9' }}-${{ matrix.book }}-${{ github.run_id }}
       - name: 删该书旧缓存（只留本轮这份）
         if: success() && steps.gate.outputs.skip != 'true'
         continue-on-error: true
@@ -352,8 +352,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          keep="collect-all-${{ contains('99k3i35yww 988g3f0wsu', matrix.book) && 'v8' || 'v7' }}-${{ matrix.book }}-${{ github.run_id }}"
-          gh cache list --key "collect-all-${{ contains('99k3i35yww 988g3f0wsu', matrix.book) && 'v8' || 'v7' }}-${{ matrix.book }}-" --limit 100 --json key --jq '.[].key' | while read -r k; do
+          keep="collect-all-${{ contains('99k3i35yww 988g3f0wsu', matrix.book) && 'v10' || 'v9' }}-${{ matrix.book }}-${{ github.run_id }}"
+          gh cache list --key "collect-all-${{ contains('99k3i35yww 988g3f0wsu', matrix.book) && 'v10' || 'v9' }}-${{ matrix.book }}-" --limit 100 --json key --jq '.[].key' | while read -r k; do
             [ "$k" = "$keep" ] && continue
             gh cache delete "$k" || echo "删不动 $k（忽略）"
           done
