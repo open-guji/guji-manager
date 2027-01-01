@@ -542,3 +542,26 @@ def test_tail_frame_is_structural():
     """末格只框住版框线、整理本说有字：少分了一格，算结构（三史 12-29）。"""
     out = sc.aggregate("b", {"tail_frame": [("b", 5, 1, 21, "末格只有版框线")]}, set(), {}, skip=set())
     assert (out[0]["处置"], out[0]["结构分"]) == ("需钉子", 5) and "末格框线少一格 21" in str(out[0])
+
+
+def test_char_tall_exempts_box_that_ate_neighbour_head(tmp_path, monkeypatch):
+    """默认字块多吃了下一字的头、窄切候选对得上参校字 → 不报；候选只盖住半格（两字并一格）、格本身就高、候选不像 → 照报。"""
+    import json
+
+    from guji_manager import seg_premain
+    def put(step, key, val):
+        d = tmp_path / "06" / step
+        d.mkdir(parents=True)
+        (d / "p0005.json").write_text(json.dumps({key: val}), encoding="utf-8")
+    # 列 → (格高, 候选块高, 候选字, 相似度)
+    cols = {1: (140, 125, "常", .98), 2: (150, 90, "常", .99), 3: (170, 150, "常", .99), 4: (140, 125, "黨", .98), 5: (140, 125, "常", .93)}
+    put("row_segment", "cells", {"columns": [{"col": c, "cells": [{"slot": 4, "sub": None, "y0": 0, "y1": h}]} for c, (h, *_r) in cols.items()]})
+    put("cell_shrink", "char_index", {"columns": [{"col": c, "chars": [{"slot": 4, "sub": None, "cand_variants": [
+        {"cand_idx": 0, "bbox_col": [0, 0, 90, 185]}, {"cand_idx": 1, "bbox_col": [0, 0, 90, vh]}]}]} for c, (_h, vh, *_r) in cols.items()]})
+    put("glyph_match", "glyph_match", {"columns": [{"col": c, "chars": [{"id": f"06:5:{c}:4", "slot": 4, "candidates": [["黨", .94]], "cand_variants": [
+        {"cand_idx": 0, "candidates": [["黨", .94]]}, {"cand_idx": 1, "candidates": [[ch, cov]]}]}]} for c, (_h, _v, ch, cov) in cols.items()]})
+    put("align_ref", "align_ref", {"coord": [{"id": f"06:5:{c}:4", "ref_char": "常"} for c in cols]})
+    monkeypatch.setattr(seg_premain, "run", lambda *a, **k: [("06", 5, c, "TALL", "格4 高 185＝1.85×中位 100") for c in cols])
+    ok: list = []
+    assert [r[2] for r in sc.char_tall_rows(["06"], None, tmp_path, ref_ok=ok)] == [2, 3, 4, 5]
+    assert [(r[2], r[3]) for r in ok] == [(1, "CTALL")]
