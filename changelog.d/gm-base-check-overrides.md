@@ -1,1 +1,0 @@
-- 底包预检：带上单子的 book_overrides（glyph_pin 等）一起给探针，不再因 borrow_fingerprint 现算不同误拦；底包 column_windows 为空的页只多出现算的列时忽略（旧 cv 兜底，cv dev 已修源头），真不符的页仍拦。
