@@ -169,7 +169,7 @@ jobs:
         id: gate
         env:
           GUJI_DATA_TOKEN_PROD: ${{ secrets.GUJI_DATA_TOKEN_PROD }}
-          GUJI_WORKSPACE_TOKEN: ${{ secrets.GH_FULL_ACCESS_TOKEN }}
+          GUJI_WORKSPACE_TOKEN: ${{ secrets.PERSONAL_PROFILE_TOKEN }}   # 推 guji-workspace 书仓（Sheldon 1-01：GH_FULL_ACCESS_TOKEN 对该组织无写权限）
           GUJI_CV_ROOT: ${{ github.workspace }}/open-guji-cv
           BYPASS: ${{ (inputs.full || inputs.only != '' || inputs.collect_dry || inputs.dry_run) && '1' || '' }}
         run: |
@@ -239,7 +239,7 @@ jobs:
         env:
           GUJI_DATA_TOKEN_PROD: ${{ secrets.GUJI_DATA_TOKEN_PROD }}
           GH_TOKEN_WEB: ${{ secrets.GH_FULL_ACCESS_TOKEN }}
-          GUJI_WORKSPACE_TOKEN: ${{ secrets.GH_FULL_ACCESS_TOKEN }}
+          GUJI_WORKSPACE_TOKEN: ${{ secrets.PERSONAL_PROFILE_TOKEN }}   # 推 guji-workspace 书仓（Sheldon 1-01：GH_FULL_ACCESS_TOKEN 对该组织无写权限）
           GUJI_BOOK_TEXT: ${{ github.workspace }}/book-text
           GUJI_CV_ROOT: ${{ github.workspace }}/open-guji-cv
           GUJI_CV_REPO: ${{ github.workspace }}/open-guji-cv

@@ -4,6 +4,10 @@
 
 ## [Unreleased]
 
+## [0.8.252] - 测试中
+
+- PATCH（1-01，Sheldon-C）：collect-all 推 guji-workspace 书仓改用 PERSONAL_PROFILE_TOKEN（GH_FULL_ACCESS_TOKEN 对该组织只读，git 模式书收单结果推不上去，康熙卡在「有提交没推上去」）；d1-sync-book 同样改用并加推送握手探测。只动 workflow，不含 dev 上其他未发改动。
+
 ## [0.8.251] - 测试中
 
 - collect-all：演练（collect_dry／dry_run）不存跨轮缓存，缓存 key 升档。原因：演练在 git 书仓缓存里留下未提交的 feedback/bindings，下一趟真收被「书仓缓存里有没推上去的改动」拦下。
