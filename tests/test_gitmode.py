@@ -303,3 +303,18 @@ def test_unsaved_reports_dirty_and_unpushed(tmp_path):
     (r / "books").mkdir()
     (r / "books" / "a.txt").write_text("x")
     assert "未提交" in G.unsaved(r)
+
+
+def test_clone_or_pull_pushes_unpushed_commits_first(tmp_path, monkeypatch):
+    """缓存里只是提交没推上去：clone_or_pull 先补推再继续，不是直接报错（01-01 康熙卡死）。"""
+    a, b = _clone_pair(tmp_path)
+    (a / "feedback").mkdir()
+    (a / "feedback" / "x.jsonl").write_text("1\n", encoding="utf-8")
+    _run("git", "-c", "user.name=a", "-c", "user.email=a@b", "add", "-A", cwd=a)
+    _run("git", "-c", "user.name=a", "-c", "user.email=a@b", "commit", "-qm", "local", cwd=a)
+    assert "个提交没推上去" in gitmode.unsaved(a)
+    monkeypatch.setenv(gitmode.TOKEN_ENV, "tok")
+    gitmode.clone_or_pull(a, "whatever")
+    assert gitmode.unsaved(a) == ""
+    out = subprocess.run(["git", "-C", str(b), "pull", "-q"], capture_output=True, text=True)
+    assert (b / "feedback" / "x.jsonl").exists()

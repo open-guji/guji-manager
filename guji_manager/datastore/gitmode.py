@@ -428,6 +428,13 @@ def clone_or_pull(ws_dir: Path | str, repo: str, *, org: str = WS_ORG) -> Path:
     url = f"https://github.com/{org}/{repo}.git"
     if (ws_dir / ".git").exists():
         bad = unsaved(ws_dir)
+        if bad.startswith("有 ") and "个提交没推上去" in bad:
+            # 只是提交没推上去（上一趟推送被拒等）：先推，推上去就当干净；推不出去照旧报错，不丢这些提交（01-01 康熙卡死）
+            r = subprocess.run(["git", "-C", str(ws_dir), *cfg, "push", "-q", "origin", "HEAD"], capture_output=True, text=True, timeout=900)
+            if r.returncode == 0:
+                bad = unsaved(ws_dir)
+            else:
+                bad = f"{bad}；补推失败：{(r.stderr or '')[-200:].replace(tok, '***')}"
         if bad:
             raise GitModeError(f"书仓缓存里有没推上去的改动，不覆盖：{bad}")
         subprocess.run(["git", "-C", str(ws_dir), *cfg, "fetch", "-q", "origin"], check=True, capture_output=True, timeout=900)
