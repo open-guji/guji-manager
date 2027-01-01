@@ -134,6 +134,8 @@ def cmd_cache(args) -> None:
         _cmd_cache_build_font_index(args)
     elif args.action == "pull-rare-index":
         _cmd_cache_pull_rare_index(args)
+    elif args.action == "lib-emb-ls":
+        _cmd_cache_lib_emb_ls(args)
     elif args.action == "build-emb-pack":
         from ._cv import clustering_emb_pack as emb_pack
         from ._cv import hanzi_build_data_root as data_root
@@ -141,6 +143,20 @@ def cmd_cache(args) -> None:
         m = build(data_root() / "emb-build", jobs=max(1, args.jobs or 1))
         print(f"清单 {emb_pack.EMB_DIR / (m['version'] + '.json')}；三个文件在 {data_root() / 'emb-build'}，"
               "传 R2：python scripts/build_hanzi_db.py --no-build --upload-emb")
+
+
+def _cmd_cache_lib_emb_ls(args) -> None:
+    """整库嵌入共用缓存：列出（--book 填工作区 id 只看一个），并标出清理候选（每个工作区留最近 2 份，其余 30 天没推过的）。**只列不删**；
+    Worker 没有删除口，首次真删前要问用户（2027-01-01 协调者）。"""
+    from datetime import datetime, timezone
+    from .datastore import lib_emb_share as S
+    items = S.list_remote(f"{args.book}/" if args.book else "")
+    old = {it["key"] for it in S.stale(items, now=datetime.now(timezone.utc), keep=2, days=30)}
+    total = sum(int(it.get("bytes") or 0) for it in items)
+    for it in sorted(items, key=lambda x: (x["key"].split("/")[0], str(x.get("uploaded") or ""))):
+        print(f"{'候选' if it['key'] in old else '    '}  {it['key']:<40} {int(it.get('bytes') or 0) / 1e6:8.1f} MB  "
+              f"{it.get('rows') or '-':>8} 行  {str(it.get('uploaded') or '')[:19]}")
+    print(f"共 {len(items)} 份 {total / 1e6:.1f} MB；清理候选 {len(old)} 份（只列不删）")
 
 
 def _cmd_cache_push_patches(args) -> None:
@@ -497,11 +513,11 @@ def add_parser(sub) -> None:
     _add_override(p)
     p = sub.add_parser("cache", help="[v2] 图像缓存：usage | prune | get | column | verify | warm | "
                                      "push-patches | gc-patches | pull-judge | push-judge | "
-                                     "build-rare-index | build-font-index | pull-rare-index | build-emb-pack")
+                                     "build-rare-index | build-font-index | pull-rare-index | build-emb-pack | lib-emb-ls")
     p.add_argument("action", choices=["usage", "prune", "get", "column", "verify", "warm",
                                       "push-patches", "gc-patches", "pull-judge", "push-judge",
                                       "build-rare-index", "build-font-index", "pull-rare-index",
-                                      "build-emb-pack"])
+                                      "build-emb-pack", "lib-emb-ls"])
     p.add_argument("--dry-run", action="store_true", help="push-patches：只算不传")
     p.add_argument("--apply", action="store_true", help="gc-patches：真删（缺省只列清单）")
     p.add_argument("--keep-days", type=int, default=7, help="gc-patches：几天内传的都留，缺省 7")

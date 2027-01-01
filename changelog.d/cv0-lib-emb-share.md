@@ -1,0 +1,1 @@
+- 整库嵌入缓存跨执行机共用（CV0 01-01，**缺省关**，设 GUJI_LIB_EMB_SHARE=1 才注册）：datastore/lib_emb_share 给 cv lib_emb_cache 注册取／推（Worker /v1/cache/lib_emb，私有桶）；guji cache lib-emb-ls 列出并标清理候选，只列不删。要配 cv ≥0.12.63、Worker 绑好 CACHE_PRIV。

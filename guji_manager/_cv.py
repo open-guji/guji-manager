@@ -414,6 +414,7 @@ _FALLBACK: dict[str, tuple[str, str | None]] = {
     "ensure_model_pin": ("ops.model_blobs", "ensure_model_pin"),
     "ensure_repo_models": ("ops.model_blobs", "ensure_repo_models"),
     "core_derived": ("core.derived", None),
+    "clustering_lib_emb_cache": ("clustering.lib_emb_cache", None),
     "core_model_override": ("core.model_override", None),
     "_place": ("ops.model_blobs", "_place"),
     "imwrite": ("utils.image_io", "imwrite"),
