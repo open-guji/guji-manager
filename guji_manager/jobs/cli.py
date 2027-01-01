@@ -503,8 +503,14 @@ def _line(j: dict) -> str:
 def _spec_ws(spec: dict) -> str | None:
     """单上写的书仓（ws_repo／ws_glob）名的首段（书 id）＝R2 产物包键里的工作区名（R2 里是 products/<书id>/<册>/…）；交单机没配工作区时靠它查包（#31095：交单机没有工作区，
     预检只提示「没核」就放过，到执行机才「R2 里没有产物包」）。"""
-    r = spec.get("ws_repo") or spec.get("ws_glob")
-    return str(r).rstrip("/*-").rsplit("/", 1)[-1].split("-", 1)[0] or None if r else None
+    repo = str(spec.get("ws_repo") or "").rstrip("/")
+    for bid, r in SP.WS_REPOS.items():          # 书仓名不一定带书 id（脉经 guji-workspace/mai-jing，01-01 被截成「mai」、误报没有 main 包）
+        if r == repo:
+            return bid
+    head = repo.rsplit("/", 1)[-1].split("-", 1)[0]
+    if re.fullmatch(r"[0-9a-z]{10}", head):
+        return head
+    return str(spec.get("ws_glob") or "").split("-", 1)[0].rstrip("*") or head or None
 
 
 def _base_missing(spec: dict) -> str | None:
