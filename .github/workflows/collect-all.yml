@@ -200,8 +200,8 @@ jobs:
           path: |
             ~/ws
             ~/.guji-data
-          key: collect-all-${{ contains('99k3i35yww 988g3f0wsu', matrix.book) && 'v4' || 'v3' }}-${{ matrix.book }}-${{ github.run_id }}
-          restore-keys: collect-all-${{ contains('99k3i35yww 988g3f0wsu', matrix.book) && 'v4' || 'v3' }}-${{ matrix.book }}-
+          key: collect-all-${{ contains('99k3i35yww 988g3f0wsu', matrix.book) && 'v6' || 'v5' }}-${{ matrix.book }}-${{ github.run_id }}
+          restore-keys: collect-all-${{ contains('99k3i35yww 988g3f0wsu', matrix.book) && 'v6' || 'v5' }}-${{ matrix.book }}-
       - name: book-text 有缓存就只取 dev
         id: bt
         if: steps.gate.outputs.skip != 'true'
@@ -342,7 +342,7 @@ jobs:
           path: |
             ~/ws
             ~/.guji-data
-          key: collect-all-${{ contains('99k3i35yww 988g3f0wsu', matrix.book) && 'v4' || 'v3' }}-${{ matrix.book }}-${{ github.run_id }}
+          key: collect-all-${{ contains('99k3i35yww 988g3f0wsu', matrix.book) && 'v6' || 'v5' }}-${{ matrix.book }}-${{ github.run_id }}
       - name: 删该书旧缓存（只留本轮这份）
         if: success() && steps.gate.outputs.skip != 'true'
         continue-on-error: true
@@ -350,8 +350,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          keep="collect-all-${{ contains('99k3i35yww 988g3f0wsu', matrix.book) && 'v4' || 'v3' }}-${{ matrix.book }}-${{ github.run_id }}"
-          gh cache list --key "collect-all-${{ contains('99k3i35yww 988g3f0wsu', matrix.book) && 'v4' || 'v3' }}-${{ matrix.book }}-" --limit 100 --json key --jq '.[].key' | while read -r k; do
+          keep="collect-all-${{ contains('99k3i35yww 988g3f0wsu', matrix.book) && 'v6' || 'v5' }}-${{ matrix.book }}-${{ github.run_id }}"
+          gh cache list --key "collect-all-${{ contains('99k3i35yww 988g3f0wsu', matrix.book) && 'v6' || 'v5' }}-${{ matrix.book }}-" --limit 100 --json key --jq '.[].key' | while read -r k; do
             [ "$k" = "$keep" ] && continue
             gh cache delete "$k" || echo "删不动 $k（忽略）"
           done
