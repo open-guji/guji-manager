@@ -3434,8 +3434,8 @@ def _cmd_collect(a) -> int:
             print(f"（--max-books {mx}：这趟收 {'、'.join(books)}；推到下趟 {len(deferred)} 册：{'、'.join(deferred)}）")
         if not books:
             if a._inbox is not None:
-                if nopack:         # 只剩无包册：游标不前移、记欠收，包有了下趟收
-                    save_cursor(ws, a.text_id, int((cursor or {}).get("seq", 0)), sorted(nopack), held=int(a._inbox["seq"]))
+                if a._nopack:      # 只剩无包册／登记停收册：游标不前移、记欠收，包有了或登记撤了下趟收
+                    save_cursor(ws, a.text_id, int((cursor or {}).get("seq", 0)), sorted(a._nopack), held=int(a._inbox["seq"]))
                 else:
                     save_cursor(ws, a.text_id, a._inbox["seq"], [])
             print("没有要收的册" + (f"（{len(nopack)} 册无产物包已跳过：{'、'.join(sorted(nopack))}）" if nopack else ""))
