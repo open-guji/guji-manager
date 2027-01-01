@@ -774,7 +774,15 @@ def cmd_adopt(a) -> None:
         except (ValueError, IndexError):
             sys.exit("✗ --cell 写成 页:列:格=u，如 29:4:11=27837")
     pages = set(_pages(a.pages)) if a.pages else None
-    pl = _ad.plan(led, char, only=only, pages=pages, allow_gone={int(x) for x in a.allow_gone.split(',') if x.strip()} if a.allow_gone else None)
+    allow = {int(x) for x in a.allow_gone.split(',') if x.strip()} if a.allow_gone else None
+    pl = _ad.plan(led, char, only=only, pages=pages, allow_gone=allow)
+    if a.skip_refused_pages and pl["reused"] and len(pl["reused"]) == len(pl["probs"]) and only is None:
+        skip = {p for p, _, _ in pl["reused"]}
+        keep = (pages if pages is not None else set(_ad.bt_cells(char)[0]) | {int(d.get("page") or 0) for d in led.lines}) - skip
+        print(f"整页不写（页上有作废号又被 book-text 使用）：{sorted(skip)}", file=sys.stderr)
+        for p, cell, u in pl["reused"]:
+            print(f"  未入账 {cell} u{u}", file=sys.stderr)
+        pl = _ad.plan(led, char, pages=keep, allow_gone=allow)
     for k, u in pl["new"]:
         print(f"新号 u{u} → {k}")
     for u, k in pl["moved"]:
@@ -1446,6 +1454,8 @@ def add_parser(sub: argparse._SubParsersAction) -> None:
     q.add_argument("--cell", action="append", metavar="页:列:格=u", help="只补点名的格（须与 book-text 一致）；缺省自动找账上没有的 u")
     q.add_argument("--pages", default=None, help="只看这些页，如 29,31,71-80")
     q.add_argument("--allow-gone", default=None, metavar="u,u", help="被顶掉的旧号在 book-text 里没去处、也没记作废，人看图确认可退役的（逗号分隔）；缺省这种情况拒绝")
+    q.add_argument("--skip-refused-pages", action="store_true",
+                   help="只有「作废号又被 book-text 使用」这类拒绝时：那些页整页不写并逐格列出，其余页照常补登（缺省有一条拒绝就整批不写）")
     q.add_argument("--write", action="store_true", help="真写本地账（先备份、写后 verify）；推库另跑 db push --only feedback/uid/<册>.jsonl")
     q.add_argument("-w", "--workspace", default=None)
 
