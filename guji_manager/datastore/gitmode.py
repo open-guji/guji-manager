@@ -321,27 +321,6 @@ def ignore_decisions(ws_dir: Path | str) -> None:
             f.write("\nfeedback/decisions/\n")
 
 
-def require_decisions(ws_dir: Path | str, *, branch: str = "main", client=None) -> None:
-    """git 模式的书：书仓里一份单字决定缓存都没有、而中心库有本书的决定时报错停下（不许按「没有人裁」往下跑）。
-    非 git 模式直接放过。中心库读不到也报错（核不了就当没拉到）。"""
-    ws_dir = Path(ws_dir)
-    if not is_git_mode(ws_dir):
-        return
-    d = ws_dir / "feedback" / "decisions"
-    if any(d.glob("*.jsonl")):
-        return
-    from .._cv import workspace_id
-    from ..decisions_client import DecisionsClient
-    ws = str(workspace_id(ws_dir))
-    try:
-        rows = (client or DecisionsClient(branch=branch)).rows_page(ws, since_seq=0)[0]
-    except Exception as e:  # noqa: BLE001
-        raise GitModeError(f"{ws}：书仓里没有 feedback/decisions，中心库又读不到（{e}），不能当没有人裁往下跑") from None
-    if rows:
-        raise GitModeError(f"{ws}：中心库有本书的单字决定，书仓 feedback/decisions 里一条都没有（没拉到或落错目录）。"
-                           f"先 `guji db pull -w {ws_dir}`；还不行就停下报 CV0")
-
-
 # ---- 网站要读的表（待审条目）从书仓同步进 D1 ----
 WEB_PATHS = ("feedback/lists/pending/", "feedback/notes/")   # notes＝ai_notes：待审页的 AI 摘要块读它
 _SYNCED_REF = "guji-web-synced"

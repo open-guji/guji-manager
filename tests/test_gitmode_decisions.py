@@ -62,8 +62,8 @@ def test_cache_is_not_committed(tmp_path):
 def test_missing_cache_with_central_rows_stops(tmp_path):
     repo = _repo(tmp_path)
     with pytest.raises(gitmode.GitModeError):
-        gitmode.require_decisions(repo, client=_Client([{"u": 1}]))
-    gitmode.require_decisions(repo, client=_Client([]))          # 中心库也没有：放行
+        decisions_sync.require_decisions(repo, client=_Client([{"u": 1}]))
+    decisions_sync.require_decisions(repo, client=_Client([]))          # 中心库也没有：放行
     (repo / "feedback" / "decisions").mkdir(parents=True)
     (repo / "feedback" / "decisions" / "01.jsonl").write_text("{}\n", encoding="utf-8")
-    gitmode.require_decisions(repo, client=_Client([{"u": 1}]))  # 有缓存：放行
+    decisions_sync.require_decisions(repo, client=_Client([{"u": 1}]))  # 有缓存：放行
