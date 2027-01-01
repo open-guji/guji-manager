@@ -139,8 +139,13 @@ def archived_skip(book: str, state: dict) -> list[str]:
     return lines + ([alert] if alert else [])
 
 
+_GIT: set[str] = set()      # 书仓为真源的工作区（每轮现读）：Actions 里没有它们的书仓，跳过
+
+
 def gate(book: str, now: dt.datetime | None = None) -> str:
     """非空＝这轮跳过这本书（写原因）。"""
+    if book in _GIT:
+        return archived.GIT_SKIP_WHY
     if book in _ARCHIVED:
         return archived.skip_reason(_ARCHIVED[book], None)
     now = now or dt.datetime.now(dt.timezone.utc)
@@ -368,6 +373,8 @@ def main(argv=None) -> int:
         rnd += 1
         _ARCHIVED.clear()
         _ARCHIVED.update(archived.load())
+        _GIT.clear()
+        _GIT.update(archived.git_books())
         # 归档书不在书目里（库里一张票都没有了）也要数：新票被整批删光时正是这种情形，不数就报不出来
         gone = [] if forced else sorted({r["book"] for r in _ARCHIVED.values()} - set(books))
         for b in [*gone, *books]:

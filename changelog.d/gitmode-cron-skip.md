@@ -1,0 +1,1 @@
+- PATCH（1-01）：git 模式的书（db_meta `git_ws:*`）：定时收单票号闸和 land-web 循环跳过（Actions 里没有它们的书仓）；新增 `archived.git_books()`。
