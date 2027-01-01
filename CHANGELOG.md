@@ -4,6 +4,12 @@
 
 ## [Unreleased]
 
+## [0.8.240] - 2027-01-01
+
+> 发版说明：只加性能分段计时，不改产物与执行机行为。
+
+- PATCH（CV0 01-01）：性能分段钩子：定字里人裁绑定拆开计时（book_bindings、读事件、逐页签名、compute_page、stale_human_marks），不改产物。
+
 ## [0.8.239] - 2027-01-01
 
 - PATCH（1-01）：git 模式的 `db web-sync` 同步范围加上 `feedback/notes/`（ai_notes，待审页 AI 摘要块读它），与待审条目文件一起推到 D1。
