@@ -37,11 +37,12 @@ class MaterializeError(RuntimeError):
 def inconsistent_hint(ws: str, paths) -> str:
     """还原后对不上时附在报错后面的处置说明（12-29 殿本两次：有人绕过 ``db push`` 直接改了库里的行）。"""
     shown = " ".join(sorted(set(paths))[:3])
-    try:                                       # 书仓为真源（git 模式）的书：D1 里的行已迁走，source_files 只剩迁出前的 sha，必然对不上，不是有人改坏了库
+    try:                                       # 书仓为真源（git 模式）的书：D1 里的行已迁走，source_files 只剩迁出前的 sha
         from .archived import git_books
         if ws in git_books():
-            return (f"\n{ws} 已登记为书仓为真源（git 模式，db_meta 的 git_ws:{ws}）：中心库里这本书的行已迁进书仓，source_files 只剩迁出前的 sha，"
-                    "所以从库里还原必然对不上，不是有人绕过 db push 改坏了库。这本书的拉／推／入账要在书仓检出里做"
+            return (f"\n{ws} 已登记为书仓为真源（git 模式，db_meta 的 git_ws:{ws}）：这本书的行可能已迁进书仓、中心库里的行已清，"
+                    "source_files 只剩迁出前的 sha，从库里还原就会对不上。先拿书仓远端分支按 source_files 的 sha 逐个核一遍"
+                    "（gitmode.check_repo_vs_d1，或 guji db git-register 的核对）再判断；这本书的拉／推／入账要在书仓检出里做"
                     "（workspace.yaml 有 storage: git，GUJI_WORKSPACE 指书仓），别用 D1 模式的工作区。")
     except (Exception, SystemExit):  # noqa: BLE001 —— 读不到登记就照旧给通用提示
         pass
