@@ -25,6 +25,30 @@ BOOK_TABLES = ("web_inbox", "discuss_reply")
 _M = 1 << 256
 
 
+def borrowers_of(conn, ws: str) -> list[dict]:
+    """中心库里哪些工作区的 ``workspace.yaml`` 里 ``glyph_lib.borrow`` 借了 ``ws``（只读）。
+
+    归档一本书会把它的字形库行一起删掉，借它的书 db-pull 会在重建 glyph.db 时报「借到 0 行」
+    （12-31 殿本归档后 98y4ks162q #33200）。归档前先用它查；返回 ``[{"ws", "scope", "pin"}]``。"""
+    import yaml
+    from ..textid import WS_ALIAS          # 旧名折成新名（siku-zongmu→96mid1ogzk），借旧名的也算
+    want = WS_ALIAS.get(ws, ws)
+    out: list[dict] = []
+    for w, raw in _q(conn, "SELECT ws, raw FROM workspaces"):
+        if w == ws:
+            continue
+        try:
+            items = ((yaml.safe_load(raw) or {}).get("glyph_lib") or {}).get("borrow") or []
+        except yaml.YAMLError:
+            continue
+        for it in items:
+            name = it.get("from") if isinstance(it, dict) else it
+            if WS_ALIAS.get(str(name), str(name)) == want:
+                d = it if isinstance(it, dict) else {}
+                out.append({"ws": w, "scope": d.get("scope") or "all", "pin": d.get("pin")})
+    return out
+
+
 def _k(prefix: str, name: str) -> str:
     return f"{prefix.rstrip('/')}/{name}" if prefix else name
 

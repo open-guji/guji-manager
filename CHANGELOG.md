@@ -4,6 +4,13 @@
 
 ## [Unreleased]
 
+## [0.8.238] - 2027-01-01
+
+> 发版说明：2c 出口闸改过关线（单册残余≤15 格、同字≤5 格，`--first-entry-routed` 列出的已转走格不计）；放宽、不要求改用法；另带归档前查借库。执行机行为不变。
+
+- PATCH（2027-01-01，WYG 汉书 2c，用户定）：2c 出口不再要求 `first_entry == 0`：`guji text launch prepare` 的首次进库新字（lib_missing/all_zero）改看过关线——单册残余 ≤15 格、同一字 ≤5 格过（`--first-entry-max-vol`／`--first-entry-max-char` 可调），超了照旧退出 2；`--allow-first-entry` 仍可人定放行；新增 `launch.v01.first_entry_verdict`。整批 ≤1% 由 guji-agent `first_entry_batch.py` 核。
+- 归档前查借库：`guji db archive-book` 发现还有工作区的 `glyph_lib.borrow` 借着这本书就拒绝（归档删库后借它的书 db-pull 会报「借到 0 行」，12-31 殿本 98y4ks162q #33200）；确要归档加 `--waive archive_lender_ok=<理由> --ticket <号>`。新函数 `book_archive.borrowers_of`。
+
 ## [0.8.237] - 2027-01-01
 
 > 发版说明：借库借到已归档的殿本时改按固定字形库快照读，98y4ks162q 用本版重交即可拉库；只读，不写中心库。其余行为不变。

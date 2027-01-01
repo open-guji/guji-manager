@@ -91,3 +91,21 @@ def test_backup_to_repo(tmp_path):
     assert r["commit"] and not r["pushed"] and (d / "pending_items.jsonl.gz").exists() and (d / "README.md").exists()
     assert "glyph_instances" not in json.loads((d / "manifest.json").read_text())
     assert ba.backup_to_repo(str(exp), str(repo), date="20261231")["commit"] is None   # 重复跑不再提交
+
+
+def test_borrowers_of_reads_glyph_lib_borrow():
+    con = sqlite3.connect(":memory:")
+    con.execute("CREATE TABLE workspaces (ws TEXT, raw TEXT)")
+    y = "id: {w}\nglyph_lib:\n  borrow:\n    - {{from: 995ejelvk0, scope: human}}\n    - {{from: {b}, scope: human}}\n"
+    con.executemany("INSERT INTO workspaces VALUES (?, ?)", [
+        ("98y4ks162q", y.format(w="98y4ks162q", b="96mid1ogzk")),
+        ("988g3f0wsu", "id: 988g3f0wsu\nglyph_lib:\n  borrow:\n    - 96mid1ogzk\n"),        # 裸字符串写法
+        ("988g25ri0x", y.format(w="988g25ri0x", b="glyphlib-wyg-v1")),
+        ("96mid1ogzk", y.format(w="96mid1ogzk", b="x")),                                 # 自己不算
+        ("988g6pbuo3", "id: 988g6pbuo3\nglyph_lib:\n  borrow:\n    - {from: siku-zongmu, scope: human+auto}\n"),   # 旧名
+        ("bad", "glyph_lib: [unclosed"),
+    ])
+    got = ba.borrowers_of(con, "96mid1ogzk")
+    assert sorted(x["ws"] for x in got) == ["988g3f0wsu", "988g6pbuo3", "98y4ks162q"]
+    assert {x["ws"]: x["scope"] for x in got} == {"988g3f0wsu": "all", "98y4ks162q": "human", "988g6pbuo3": "human+auto"}
+    assert ba.borrowers_of(con, "nobody") == []

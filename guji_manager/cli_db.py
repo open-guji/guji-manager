@@ -470,7 +470,12 @@ def _archive_book_cmd(args) -> dict:
         return {"restored": len(res), "tables": res}
     if not args.ws or len(args.ws) != 1:
         raise SystemExit("db archive-book 要且只要一个 --ws <工作区 id>")
-    man = ba.export_book(_pg_conn(args.branch), args.ws[0], store, "")
+    conn = _pg_conn(args.branch)
+    lenders = ba.borrowers_of(conn, args.ws[0])
+    if lenders and not _waive.on("archive_lender_ok"):
+        raise SystemExit(f"{args.ws[0]} 还被这些工作区借着字形库：{', '.join(x['ws'] for x in lenders)}。归档删库后它们 db-pull 会报「借到 0 行」。"
+                         "先处理借库（改借、或做共享库），确要归档加 --waive archive_lender_ok=<理由> --ticket <号>")
+    man = ba.export_book(conn, args.ws[0], store, "")
     bad = {t: v for t, v in ba.verify_archive(store, "").items() if v != "ok"}
     if bad:
         raise SystemExit(f"导出读回核对不符：{bad}")
