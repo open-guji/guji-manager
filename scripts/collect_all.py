@@ -99,6 +99,20 @@ def ws_index() -> dict[str, tuple[str, str]]:
     return out
 
 
+def sync_failed(ws: Path) -> bool:
+    """本趟结果 json（``runs/<时间>.json``，每册一条 ``{status, why}``）里有没有「推库失败」：collect 把 ``guji db sync``
+    四次都失败记成 blocked，台账只剩 ``blocked``、整个 job 却报成功（01-01 康熙书仓推送 403）。"""
+    runs = Path(ws) / "reports" / "_collect" / "runs"
+    fs = sorted(p for p in runs.glob("*.json") if not p.name.endswith(".result.json")) if runs.exists() else []
+    if not fs:
+        return False
+    try:
+        doc = json.loads(fs[-1].read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    return any(isinstance(v, dict) and "db sync 四次都失败" in str(v.get("why") or "") for v in doc.values()) if isinstance(doc, dict) else False
+
+
 def book_text_path(book_id: str) -> str:
     return f"Book/{book_id[-3]}/{book_id[-2]}/{book_id[-1]}/{book_id}"
 
@@ -119,6 +133,8 @@ def ensure_workspace(ws_root: Path, ws_id: str, dir_name: str, env) -> Path:
         if ws.exists() and not (ws / ".git").exists():
             shutil.rmtree(ws)                  # 跨轮缓存里旧的 D1 工作区目录（有 .central.json、没 .git）：清掉再克隆
         gitmode.clone_or_pull(ws, dir_name)
+        if not os.environ.get("COLLECT_DRY"):
+            gitmode.check_push_access(ws)        # 演练不写；真收先核推送权限，别收完才发现推不上去（01-01 康熙 403）
         env["GUJI_WORKSPACE"] = str(ws)
         return ws
     env.pop("GUJI_WORKSPACE", None)
@@ -328,6 +344,8 @@ def main():
             summary.append("  collect 末尾：" + " ｜ ".join(l.strip()[:(500 if dry_ else 120)] for l in tail))
             confirm = re.findall(r"(?m)^\s+(?:落字≠人裁／手改|旧单票挡下)[^\n]*", out)
             summary += [f"- 待书线确认：{c.strip()}" for c in confirm[:30]]
+            if not dry_ and (after - before) and sync_failed(ws):
+                failed.append(f"{book_id} 推库（db sync／书仓 git push）失败")   # 01-01 康熙：书仓推送 403 被当「仍被挡」，job 报成功
             if not dry_ and "book-text-push-fail" in out:   # 推 book-text 失败：本地 consumed 已改却没落库，标红让 workflow 失败，工作区不进跨轮缓存（12-03 殿本 403 后脏缓存挡住 07/15/20 的 db pull）
                 failed.append(f"{book_id} 推 book-text 失败")
             for r in wrote:

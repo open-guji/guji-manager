@@ -2059,6 +2059,12 @@ def close_basis_checker(ws, data, text_id: str, chapter: str, store, *, wsid: st
                     from ..datastore.connect import connect
                     wsid = str((central_marker(Path(ws)) or {}).get("ws") or "")
                     if not wsid:
+                        from ..datastore.gitmode import ws_id_of      # git 模式书仓没有 .central.json，读 workspace.yaml 的 id
+                        try:
+                            wsid = ws_id_of(ws)
+                        except (OSError, ValueError, KeyError):
+                            wsid = ""
+                    if not wsid:
                         raise OSError("没有中心库工作区标记")
                     events = load_events(connect(), wsid, sorted({int(r["u"]) for r in withu}))
                 aliases = alias_map_for(data)
