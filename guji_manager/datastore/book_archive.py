@@ -239,6 +239,10 @@ def keep_items(conn, ws: str, books: list[str] | None = None) -> set[str]:
             m = re.search(r"item~(pi_[0-9a-f]{12})", k)
             if m:
                 keep.add(m.group(1))
+    if "feedback" in have:      # 01-01 Worker v0.2.14：tv 表态等搬到 feedback（原键在 extra.key，原样整条在 extra.value），含 item~pi_ 的键在 extra 文本里
+        for (ex,) in _q(conn, "SELECT extra FROM feedback WHERE subtype LIKE 'fix:%' AND extra LIKE '%item~pi\\_%' ESCAPE '\\'"):
+            for m in re.finditer(r"item~(pi_[0-9a-f]{12})", ex or ""):
+                keep.add(m.group(1))
     if "discuss_reply" in have:
         keep |= {r[0] for r in _q(conn, f"SELECT DISTINCT ref_id FROM discuss_reply WHERE book IN ({ph}) AND ref_id LIKE 'pi\\_%' ESCAPE '\\'", bs)}
     return keep
