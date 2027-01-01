@@ -195,15 +195,27 @@ def migrate_from_data_dir(ws_dir: Path, data_dir: Path, *, exclude: tuple[str, .
 REGISTER_SKIP = ("feedback/lists/proofing/", "feedback/decisions/")
 
 
-def check_repo_vs_d1(ws_dir: Path, rows) -> list[str]:
-    """书仓**已提交**的文件（HEAD，不看工作树——被 .gitignore 挡住的文件工作树里有、HEAD 里没有）和中心库 ``source_files`` 登记逐个比。
-    ``rows``：[(src_path, sha256, tbl)]。返回问题清单（空＝放行）。汉书 01-01 热切换只进了 19 个文件、约 430 个被忽略挡掉，D1 旧行随后没了（事故）。"""
+def remote_ref(ws_dir: Path) -> str | None:
+    """先 fetch，再取当前分支的上游（没有就 origin/HEAD、origin/main）：登记 git_ws 要以**远端**为准，本机 HEAD 可能没推。"""
+    ws_dir = Path(ws_dir)
+    _git(ws_dir, "fetch", "-q", "origin", check=False)
+    for ref in ("@{u}", "origin/HEAD", "origin/main"):
+        r = _git(ws_dir, "rev-parse", "--verify", "-q", ref + "^{commit}", check=False)
+        if r.returncode == 0 and r.stdout.strip():
+            return ref
+    return None
+
+
+def check_repo_vs_d1(ws_dir: Path, rows, ref: str = "HEAD") -> list[str]:
+    """书仓**已提交**的文件（``ref``，登记时传远端分支；不看工作树——被 .gitignore 挡住的文件工作树里有、``ref`` 里没有）和中心库登记逐个比。
+    ``rows``：[(src_path, sha256, tbl)]（source_files、corpus_files、anchor_patches_meta 的都放进来）。返回问题清单（空＝放行）。
+    汉书 01-01 热切换只进了 19 个文件、约 430 个被忽略挡掉，D1 旧行随后没了（事故）。"""
     import hashlib
     ws_dir = Path(ws_dir)
-    r = _git(ws_dir, "ls-tree", "-r", "--name-only", "HEAD", check=False)
+    r = _git(ws_dir, "ls-tree", "-r", "-z", "--name-only", ref, check=False)      # -z：中文路径不被转义成 \346\xxx
     if r.returncode != 0:
-        return [f"书仓没有提交（HEAD 读不到）：{(r.stderr or r.stdout).strip()[:200]}"]
-    have = set(r.stdout.split("\n"))
+        return [f"书仓 {ref} 读不到：{(r.stderr or r.stdout).strip()[:200]}"]
+    have = set(r.stdout.split("\0"))
     missing, differ = [], []
     for path, sha, tbl in rows:
         if tbl == "workspaces" or any(path.startswith(x) for x in REGISTER_SKIP):
@@ -211,14 +223,14 @@ def check_repo_vs_d1(ws_dir: Path, rows) -> list[str]:
         if path not in have:
             missing.append(path)
             continue
-        b = subprocess.run(["git", "-C", str(ws_dir), "show", f"HEAD:{path}"], capture_output=True)
+        b = subprocess.run(["git", "-C", str(ws_dir), "show", f"{ref}:{path}"], capture_output=True)
         if b.returncode != 0 or hashlib.sha256(b.stdout).hexdigest() != sha:
             differ.append(path)
     out = []
     if missing:
-        out.append(f"中心库登记了而书仓 HEAD 里没有的 {len(missing)} 个（多半被 .gitignore 挡了）：{'、'.join(missing[:5])}{' …' if len(missing) > 5 else ''}")
+        out.append(f"中心库登记了而书仓 {ref} 里没有的 {len(missing)} 个（多半被 .gitignore 挡了）：{'、'.join(missing[:5])}{' …' if len(missing) > 5 else ''}")
     if differ:
-        out.append(f"书仓 HEAD 里和中心库登记的 sha 不同的 {len(differ)} 个：{'、'.join(differ[:5])}{' …' if len(differ) > 5 else ''}")
+        out.append(f"书仓 {ref} 里和中心库登记的 sha 不同的 {len(differ)} 个：{'、'.join(differ[:5])}{' …' if len(differ) > 5 else ''}")
     return out
 
 
