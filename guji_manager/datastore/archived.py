@@ -43,14 +43,17 @@ def new_tickets(rec: dict, conn=None) -> int | None:
                       [rec["book"], rec["archived_at"]]).fetchone()
         # 01-01 06:40Z Worker v0.2.14 把 web_inbox 的 charfix／thread／fixstate 搬到 feedback／discuss_reply，表里只剩空壳，
         # 但 GET /v1/web/inbox 还照旧读得到：改字意见按接口数，与表里的取大的（搬迁前两处是同一批行，不能相加）
-        return int(a[0] or 0) + max(int(b[0] or 0), _charfix_after(rec))
+        cf = _charfix_after(rec)
+        if cf is None:                                  # 接口读不到：数不出来，不当 0（当 0 会让守卫误报「票减少」）
+            return None
+        return int(a[0] or 0) + max(int(b[0] or 0), cf)
     except (Exception, SystemExit) as e:  # noqa: BLE001 —— 只是报数
         print(f"[archived] 数不了 {rec['book']} 归档后的新票（{type(e).__name__}: {str(e)[:200]}）", flush=True)
         return None
 
 
-def _charfix_after(rec: dict) -> int:
-    """归档之后的改字意见数（接口 ``GET /v1/web/inbox?kind=charfix``，ts 是毫秒）；读不到当 0（表里的数仍在）。"""
+def _charfix_after(rec: dict) -> int | None:
+    """归档之后的改字意见数（接口 ``GET /v1/web/inbox?kind=charfix``，ts 是毫秒）；读不到返回 None。"""
     try:
         from datetime import datetime
         from ..feedback import web_inbox as WI
@@ -58,7 +61,7 @@ def _charfix_after(rec: dict) -> int:
         rows, _ = WI.fetch("charfix", book=rec["book"])
         return sum(1 for r in rows if int(r.get("ts") or 0) >= t0 and not WI.is_tombstone(r))
     except (Exception, SystemExit):  # noqa: BLE001 —— 只是报数
-        return 0
+        return None
 
 
 def skip_reason(rec: dict, n: int | None) -> str:

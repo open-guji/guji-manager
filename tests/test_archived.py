@@ -30,7 +30,9 @@ def test_load_keys_by_book_and_ws_and_fails_open():
     assert A.load(sqlite3.connect(":memory:")) == {}          # 没有登记表：当没有归档书照跑
 
 
-def test_new_tickets_count_only_after_archive():
+def test_new_tickets_count_only_after_archive(monkeypatch):
+    from guji_manager.feedback import web_inbox as WI
+    monkeypatch.setattr(WI, "fetch", lambda kind, book="", **kw: ([], 0))      # 接口这里没有改字意见，只数表里的
     con = _db()
     con.executemany("INSERT INTO text_decision VALUES (?,?,?,?)", [
         ("w1", "reader", "2026-12-30T00:00:00Z", "2026-12-30T00:00:01Z"),   # 归档前的不算
@@ -147,4 +149,4 @@ def test_new_tickets_charfix_counted_from_api_after_d1_move(monkeypatch):
     con.executemany("INSERT INTO web_inbox VALUES (?,?,?)", [("charfix", "b1", "2026-12-31T03:00:00.000Z")] * 3)
     assert A.new_tickets(rec, con) == 3            # 表里 3 行、接口 2 条：取大，不是 5
     monkeypatch.setattr(WI, "fetch", lambda *a, **k: (_ for _ in ()).throw(SystemExit("down")))
-    assert A.new_tickets(rec, con) == 3            # 接口读不到：只剩表里的数
+    assert A.new_tickets(rec, con) is None         # 接口读不到：数不出来（不当 0，免得误报票减少）
