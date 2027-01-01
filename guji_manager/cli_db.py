@@ -497,6 +497,29 @@ def _with_web_sync(res: dict, ws_dir: Path, gitmode, dry_run: bool) -> dict:
     return res
 
 
+def _git_refresh_shared(ws_dir: Path) -> dict:
+    """git 模式 pull 之后，借来的共享层（配置组 group-*、底库、PUA 码表、借字形库 glyphlib-*）照旧从中心库拉成只读副本
+    （GM 1-01：后汉书／三国志钉了 wenyuange@30，git 模式 pull 没拉 group-wenyuange → product overlay 报 BookConfigError）。
+    书没钉任何共享层时什么都不拉、不连库。拉不到（钉了的）→ 报错退出，不当成没组。"""
+    from ._cv import BlobCache, WorkerSource
+    from .datastore import workcopy as wc
+    out: dict = {}
+    src = WorkerSource(branch=_branch())
+    cache = BlobCache()
+    r = wc._refresh_readonly_copies(src, ws_dir, cache=cache, bucket="main")
+    bad = {k: v for k, v in r.items() if isinstance(v, str) and v.startswith("失败")}
+    if bad:
+        raise SystemExit(f"✗ 借来的共享层没拉成：{bad}")
+    out.update(r)
+    if wc.borrow_entries(ws_dir):
+        try:                       # 借字形库只为重建 glyph.db；借库名写旧等问题不拦 pull（D1 模式同样会报），只提示
+            out["borrow"] = wc.borrow_stores(src, ws_dir, cache=cache, bucket="main")[1]
+        except SystemExit as e:
+            print(f"⚠ 借字形库没拉成（不影响 pull）：{e}", file=sys.stderr)
+            out["borrow_warning"] = str(e)[:200]
+    return {"shared": out} if out else {}
+
+
 def _git_mode_cmd(args, ws_dir: Path, gitmode) -> dict:
     """git 模式（workspace.yaml 有 ``storage: git``）：pull／push／sync／status 走书仓。"""
     if args.action in ("push", "sync"):
@@ -505,6 +528,7 @@ def _git_mode_cmd(args, ws_dir: Path, gitmode) -> dict:
     try:
         if args.action == "pull":
             res = gitmode.pull(ws_dir)
+            res.update(_git_refresh_shared(ws_dir))
             if not only:        # 单字决定在 D1 text_decision：拉成本机 decisions/ 缓存（不进 git）
                 res["decisions"] = _decisions_pull(ws_dir, _branch())
             return res
@@ -514,6 +538,8 @@ def _git_mode_cmd(args, ws_dir: Path, gitmode) -> dict:
             return res
         if args.action == "sync":
             res = gitmode.sync(ws_dir, dry_run=args.dry_run) if not only else {"pull": gitmode.pull(ws_dir), "push": gitmode.push(ws_dir, dry_run=args.dry_run, only=only)}
+            if not args.dry_run:
+                res["shared"] = _git_refresh_shared(ws_dir)
             res["push"] = _with_web_sync(res["push"], ws_dir, gitmode, args.dry_run)
             res["decisions"] = {"pull": _decisions_pull(ws_dir, _branch()) if not only else None, "push": _decisions_push(ws_dir, _branch(), args.dry_run)}
             return res
@@ -584,6 +610,18 @@ def cmd_db(args) -> None:
             _print({"dry_run": True, "would_register": ws_id})
             return
         _write_lock_guard(ws_dir, "ops", args.dry_run)
+        # 登记前核：书仓 HEAD 里要有中心库 source_files 登记的每个文件且 sha 一致；登记后 D1 旧行就可能被清，少了就找不回（汉书 01-01）
+        from .datastore.d1conn import connect as _connect
+        _c = _connect(_branch())
+        _rows = []
+        for _t in ("source_files", "corpus_files", "anchor_patches_meta"):       # 都是按路径＋sha256 登记的整文件表
+            _rows += [(r[0], r[1], _t if _t != "source_files" else (r[2] if len(r) > 2 else _t)) for r in _c.execute(
+                f"SELECT src_path, sha256{', tbl' if _t == 'source_files' else ''} FROM {_t} WHERE ws = ?", (ws_id,)).fetchall()]
+        _ref = gitmode.remote_ref(ws_dir)
+        _bad = gitmode.check_repo_vs_d1(ws_dir, _rows, _ref) if _ref else ["书仓没有远端分支（先 git push 上去再登记）"]
+        if _bad and not _waive.on("gitreg_check_ok"):
+            raise SystemExit("✗ 书仓远端和中心库登记对不上，不登记 git_ws（登记后 D1 旧行可能被清，补不回来）：\n  " + "\n  ".join(_bad)
+                             + "\n先把缺的文件提交并推到远端（检查 .gitignore），再重跑；确需越过：--waive gitreg_check_ok=<理由> --ticket <号>")
         b = HttpBackend(branch=_branch())
         b.batch([("INSERT OR REPLACE INTO db_meta (key, value) VALUES (?, ?)", [f"git_ws:{ws_id}", "1"])], None)
         _print({"registered": ws_id, "key": f"git_ws:{ws_id}"})

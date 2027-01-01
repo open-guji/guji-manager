@@ -191,6 +191,49 @@ def migrate_from_data_dir(ws_dir: Path, data_dir: Path, *, exclude: tuple[str, .
     return {"mode": "git", "files": n, "bytes": size}
 
 
+#: 登记 git_ws 前不必和 source_files 对的前缀（同 to-git 的 exclude：不进 git 的本机缓存）；tbl=workspaces 的 workspace.yaml 书仓自己有
+REGISTER_SKIP = ("feedback/lists/proofing/", "feedback/decisions/")
+
+
+def remote_ref(ws_dir: Path) -> str | None:
+    """先 fetch，再取当前分支的上游（没有就 origin/HEAD、origin/main）：登记 git_ws 要以**远端**为准，本机 HEAD 可能没推。"""
+    ws_dir = Path(ws_dir)
+    _git(ws_dir, "fetch", "-q", "origin", check=False)
+    for ref in ("@{u}", "origin/HEAD", "origin/main"):
+        r = _git(ws_dir, "rev-parse", "--verify", "-q", ref + "^{commit}", check=False)
+        if r.returncode == 0 and r.stdout.strip():
+            return ref
+    return None
+
+
+def check_repo_vs_d1(ws_dir: Path, rows, ref: str = "HEAD") -> list[str]:
+    """书仓**已提交**的文件（``ref``，登记时传远端分支；不看工作树——被 .gitignore 挡住的文件工作树里有、``ref`` 里没有）和中心库登记逐个比。
+    ``rows``：[(src_path, sha256, tbl)]（source_files、corpus_files、anchor_patches_meta 的都放进来）。返回问题清单（空＝放行）。
+    汉书 01-01 热切换只进了 19 个文件、约 430 个被忽略挡掉，D1 旧行随后没了（事故）。"""
+    import hashlib
+    ws_dir = Path(ws_dir)
+    r = _git(ws_dir, "ls-tree", "-r", "-z", "--name-only", ref, check=False)      # -z：中文路径不被转义成 \346\xxx
+    if r.returncode != 0:
+        return [f"书仓 {ref} 读不到：{(r.stderr or r.stdout).strip()[:200]}"]
+    have = set(r.stdout.split("\0"))
+    missing, differ = [], []
+    for path, sha, tbl in rows:
+        if tbl == "workspaces" or any(path.startswith(x) for x in REGISTER_SKIP):
+            continue
+        if path not in have:
+            missing.append(path)
+            continue
+        b = subprocess.run(["git", "-C", str(ws_dir), "show", f"{ref}:{path}"], capture_output=True)
+        if b.returncode != 0 or hashlib.sha256(b.stdout).hexdigest() != sha:
+            differ.append(path)
+    out = []
+    if missing:
+        out.append(f"中心库登记了而书仓 {ref} 里没有的 {len(missing)} 个（多半被 .gitignore 挡了）：{'、'.join(missing[:5])}{' …' if len(missing) > 5 else ''}")
+    if differ:
+        out.append(f"书仓 {ref} 里和中心库登记的 sha 不同的 {len(differ)} 个：{'、'.join(differ[:5])}{' …' if len(differ) > 5 else ''}")
+    return out
+
+
 # ---- git 模式下的读口：身份账（uid_ledger）、整文件登记（source_files）读书仓文件，不连 D1 ----
 _ID_RE = re.compile(r"^id:\s*['\"]?([A-Za-z0-9._-]+)", re.M)
 _LOCAL_TABLES = {"uid_ledger", "source_files"}
@@ -367,9 +410,14 @@ def clone_or_pull(ws_dir: Path | str, repo: str, *, org: str = WS_ORG) -> Path:
         raise GitModeError(f"没有 {TOKEN_ENV}，克隆不了书仓")
     ws_dir = Path(ws_dir)
     hdr = "AUTHORIZATION: basic " + base64.b64encode(f"x-access-token:{tok}".encode()).decode()
-    cfg = ["-c", f"http.https://github.com/.extraheader={hdr}"]
+    # 收单步环境里已有一个 github.com 的 extraheader（book-text 用）：同键再追加会发两个 Authorization 头，GitHub 回 400。
+    # 先传空值清掉，再传自己的，请求里只剩这一个。
+    cfg = ["-c", "http.https://github.com/.extraheader=", "-c", f"http.https://github.com/.extraheader={hdr}"]
     url = f"https://github.com/{org}/{repo}.git"
     if (ws_dir / ".git").exists():
+        bad = unsaved(ws_dir)
+        if bad:
+            raise GitModeError(f"书仓缓存里有没推上去的改动，不覆盖：{bad}")
         subprocess.run(["git", "-C", str(ws_dir), *cfg, "fetch", "-q", "origin"], check=True, capture_output=True, timeout=900)
         subprocess.run(["git", "-C", str(ws_dir), "reset", "-q", "--hard", "origin/HEAD"], check=True, capture_output=True, timeout=300)
     else:
@@ -379,3 +427,18 @@ def clone_or_pull(ws_dir: Path | str, repo: str, *, org: str = WS_ORG) -> Path:
             raise GitModeError("克隆书仓失败：" + (r.stderr or "")[-300:].replace(tok, "***"))
     # 推送也要令牌：只给这个仓的本地配置一个 pushurl 之外的办法——用环境变量 GIT_CONFIG_* 由调用方带（见 collect-all.yml）
     return ws_dir
+
+
+def unsaved(ws_dir: Path | str) -> str:
+    """书仓工作区里还没推上去的东西（未提交改动、未推提交）；干净返回空串。读不出来也当有（宁可报错别删）。"""
+    ws_dir = Path(ws_dir)
+    st = _git(ws_dir, "status", "--porcelain", check=False)
+    if st.returncode:
+        return "git status 失败"
+    dirty = [l for l in st.stdout.splitlines() if l.strip()]
+    if dirty:
+        return f"未提交 {len(dirty)} 处（如 {dirty[0][:60]}）"
+    ahead = _git(ws_dir, "rev-list", "--count", "@{u}..HEAD", check=False)
+    if ahead.returncode == 0 and ahead.stdout.strip() not in ("", "0"):
+        return f"有 {ahead.stdout.strip()} 个提交没推上去"
+    return ""

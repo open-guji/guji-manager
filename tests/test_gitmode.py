@@ -205,3 +205,97 @@ def test_workcopy_data_dir_git_mode_is_repo_root(tmp_path):
     from guji_manager.datastore import workcopy
     (tmp_path / "workspace.yaml").write_text("id: x1\nstorage: git\n", encoding="utf-8")
     assert workcopy.data_dir(tmp_path) == tmp_path
+def test_git_mode_marker_and_data_dir(tmp_path, monkeypatch):
+    """git 模式书仓没有 .central.json：共享层（配置组等）照样要按书名拉，标记取 workspace.yaml 的 id、数据目录就是书仓。"""
+    from guji_manager.datastore import workcopy as wc
+    monkeypatch.delenv("GUJI_DATA_BRANCH", raising=False)
+    (tmp_path / "workspace.yaml").write_text("id: t1\nstorage: git\n", encoding="utf-8")
+    m = wc._marker(tmp_path)
+    assert m and m["ws"] == "t1" and m["branch"] == "main"
+    assert wc.data_dir(tmp_path) == tmp_path
+    (tmp_path / "config").mkdir()
+    (tmp_path / "config" / "book_defaults.yaml").write_text("groups: {config: wenyuange@30}\n", encoding="utf-8")
+    from guji_manager.datastore.shared_pins import config_refs
+    assert config_refs(wc.data_dir(tmp_path)) == [("wenyuange", 30)]
+    # 非 git、无标记：仍然没有
+    plain = tmp_path / "plain"
+    plain.mkdir()
+    (plain / "workspace.yaml").write_text("id: x\n", encoding="utf-8")
+    assert wc._marker(plain) is None
+
+
+def test_git_pull_refreshes_shared(tmp_path, monkeypatch):
+    from guji_manager import cli_db
+    from guji_manager.datastore import workcopy as wc
+    (tmp_path / "workspace.yaml").write_text("id: t1\nstorage: git\n", encoding="utf-8")
+    seen = {}
+    monkeypatch.setattr(wc, "_refresh_readonly_copies", lambda src, ws, **k: seen.setdefault("r", {"group_configs": {"group-wenyuange": 5}}))
+    monkeypatch.setattr(wc, "borrow_entries", lambda ws: [])
+    import guji_manager._cv as cv
+    monkeypatch.setattr(cv, "WorkerSource", lambda **k: object())
+    monkeypatch.setattr(cv, "BlobCache", lambda: object())
+    assert cli_db._git_refresh_shared(tmp_path) == {"shared": {"group_configs": {"group-wenyuange": 5}}}
+    monkeypatch.setattr(wc, "_refresh_readonly_copies", lambda src, ws, **k: {"group_configs": "失败：没有 group-x"})
+    with pytest.raises(SystemExit):
+        cli_db._git_refresh_shared(tmp_path)
+
+def test_check_repo_vs_d1_catches_gitignored_files(tmp_path):
+    """登记 git_ws 前核书仓 HEAD：被 .gitignore 挡掉的文件（工作树里有、HEAD 里没有）算缺；sha 不同算不同（汉书 01-01）。"""
+    import hashlib
+    import subprocess
+    repo = tmp_path / "r"
+    (repo / "feedback" / "uid").mkdir(parents=True)
+    (repo / "books").mkdir()
+    (repo / "feedback" / "uid" / "01.jsonl").write_bytes(b"x\n")
+    (repo / "books" / "01.yaml").write_bytes(b"id: '01'\n")
+    (repo / "books" / "汉书.yaml").write_bytes(b"x\n")          # 中文路径：ls-tree 不加 -z 会被转义成八进制、误报缺文件
+    (repo / ".gitignore").write_text("feedback/\n")               # 挡掉 feedback/
+    g = lambda *a: subprocess.run(["git", "-C", str(repo), "-c", "user.email=t@t", "-c", "user.name=t", *a], check=True, capture_output=True)  # noqa: E731
+    g("init", "-q")
+    g("add", "-A")
+    g("commit", "-qm", "x")
+    sh = lambda b: hashlib.sha256(b).hexdigest()  # noqa: E731
+    rows = [("feedback/uid/01.jsonl", sh(b"x\n"), "uid_ledger"), ("books/01.yaml", sh(b"id: '01'\n"), "books"),
+            ("workspace.yaml", "z", "workspaces"), ("feedback/decisions/a.jsonl", "z", "files"),
+            ("books/汉书.yaml", sh(b"x\n"), "books")]
+    out = gitmode.check_repo_vs_d1(repo, rows)
+    assert len(out) == 1 and "feedback/uid/01.jsonl" in out[0] and "HEAD 里没有" in out[0]      # 被忽略挡掉的算缺；workspaces、decisions 不算
+    rows[1] = ("books/01.yaml", "bad", "books")
+    out = gitmode.check_repo_vs_d1(repo, rows)
+    assert any("books/01.yaml" in x and "sha 不同" in x for x in out)
+    g("add", "-f", "feedback/uid/01.jsonl")
+    g("commit", "-qm", "y")
+    rows[1] = ("books/01.yaml", sh(b"id: '01'\n"), "books")
+    assert gitmode.check_repo_vs_d1(repo, rows) == []
+
+
+def test_register_check_uses_remote_branch_not_local_head(tmp_path):
+    """按远端分支核：本机提交了没推，远端没有就算缺（汉书 01-01）；先 fetch 再取上游。"""
+    import hashlib
+    import subprocess
+    g = lambda d, *a: subprocess.run(["git", "-C", str(d), "-c", "user.email=t@t", "-c", "user.name=t", *a], check=True, capture_output=True, text=True).stdout  # noqa: E731
+    remote = tmp_path / "remote.git"
+    subprocess.run(["git", "init", "-q", "--bare", "-b", "main", str(remote)], check=True)
+    repo = tmp_path / "r"
+    subprocess.run(["git", "clone", "-q", str(remote), str(repo)], check=True, capture_output=True)
+    (repo / "a.txt").write_bytes(b"1")
+    g(repo, "add", "-A"); g(repo, "commit", "-qm", "a"); g(repo, "push", "-q", "-u", "origin", "HEAD:main")
+    (repo / "b.txt").write_bytes(b"2")
+    g(repo, "add", "-A"); g(repo, "commit", "-qm", "b")                    # 本机有、没推
+    sh = lambda b: hashlib.sha256(b).hexdigest()  # noqa: E731
+    rows = [("a.txt", sh(b"1"), "files"), ("b.txt", sh(b"2"), "files")]
+    assert gitmode.check_repo_vs_d1(repo, rows, "HEAD") == []              # 本机 HEAD 看着没问题
+    ref = gitmode.remote_ref(repo)
+    assert ref and gitmode.check_repo_vs_d1(repo, rows, ref)               # 远端没有 b.txt
+    g(repo, "push", "-q", "origin", "HEAD:main")
+    assert gitmode.check_repo_vs_d1(repo, rows, gitmode.remote_ref(repo)) == []
+
+
+def test_unsaved_reports_dirty_and_unpushed(tmp_path):
+    import subprocess
+    from guji_manager.datastore import gitmode as G
+    r = tmp_path / "r"
+    subprocess.run(["git", "init", "-q", str(r)], check=True)
+    assert G.unsaved(r) == ""            # 空仓干净
+    (r / "a.txt").write_text("x")
+    assert "未提交" in G.unsaved(r)

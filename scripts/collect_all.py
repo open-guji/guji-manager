@@ -106,8 +106,18 @@ def book_text_path(book_id: str) -> str:
 def ensure_workspace(ws_root: Path, ws_id: str, dir_name: str, env) -> Path:
     ws = ws_root / dir_name
     from guji_manager.datastore import archived, gitmode
-    if gitmode.actions_ready() and ws_id in archived.git_books():
+    import shutil
+    is_git_book = gitmode.actions_ready() and ws_id in archived.git_books()
+    if ws.exists() and not is_git_book and (ws / ".git").exists():
+        # 书撤回中心库模式（或没配令牌）：跨轮缓存里带 .git 的旧书仓目录要清，否则照旧走书仓；有没推的改动就报错别删
+        bad = gitmode.unsaved(ws)
+        if bad:
+            raise RuntimeError(f"{ws_id} 缓存里的书仓目录有没推的改动，不清：{bad}")
+        shutil.rmtree(ws)
+    if is_git_book:
         # 书仓为真源（git 模式）：克隆书仓当工作区；GUJI_WORKSPACE 指它，账读书仓文件，db pull／push 走 git
+        if ws.exists() and not (ws / ".git").exists():
+            shutil.rmtree(ws)                  # 跨轮缓存里旧的 D1 工作区目录（有 .central.json、没 .git）：清掉再克隆
         gitmode.clone_or_pull(ws, dir_name)
         env["GUJI_WORKSPACE"] = str(ws)
         return ws

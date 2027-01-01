@@ -256,11 +256,6 @@ jobs:
           auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_FULL" | base64 -w0)"
           echo "::add-mask::$auth"
           export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.https://github.com/.extraheader GIT_CONFIG_VALUE_0="$auth"
-          if [ -n "$GUJI_WORKSPACE_TOKEN" ]; then   # guji-workspace 书仓的推送用自己的令牌（更具体的 URL 前缀优先于上面那条）
-            wauth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GUJI_WORKSPACE_TOKEN" | base64 -w0)"
-            echo "::add-mask::$wauth"
-            export GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_1=http.https://github.com/guji-workspace/.extraheader GIT_CONFIG_VALUE_1="$wauth"
-          fi
           cd guji-manager
           # 资源快照（GM2 12-05）：runner 被回收时日志最后几行能看出是内存还是磁盘
           ( while sleep 60; do echo "[资源 $(date -u +%H:%MZ)] $(free -m | awk '/Mem:/{print "内存 "$3"/"$2"MB"}')；$(df -h / | awk 'NR==2{print "盘 "$3"/"$2" 剩 "$4}')"; done ) &
