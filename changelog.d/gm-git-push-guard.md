@@ -1,0 +1,1 @@
+- git 模式书收单：开收前先核书仓推送权限（没有就整本报错停下，不写人裁）；推库（db sync／书仓 git push）失败时整个收单 job 标红，不再报成功；停落名单检查（consumers）和待审对账（settle_sync）在 git 模式书仓里也认得出工作区号（读 workspace.yaml），不再一律「认不出、跳过」。
