@@ -267,7 +267,7 @@ def local_read(sql: str, params) -> tuple[list, list] | None:
 
 
 # ---- 网站要读的表（待审条目）从书仓同步进 D1 ----
-WEB_PATHS = ("feedback/lists/pending/",)
+WEB_PATHS = ("feedback/lists/pending/", "feedback/notes/")   # notes＝ai_notes：待审页的 AI 摘要块读它
 _SYNCED_REF = "guji-web-synced"
 
 

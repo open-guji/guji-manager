@@ -257,6 +257,18 @@ def enter_page(led: Ledger, cut: PageCut, nxt, *, src: str = "advance", force: b
         _pins = _pin.from_env(led.book).get(int(cut.page))
         if _pins:
             pinned = _pin.apply(m, int(cut.page), {int(v) for v in last["map"].values()}, _pins)
+    # 书文已作废的号不复活、也不续用：该格发新号（01-01 汉书 07／31／32／35）。书文里仍在用的号不在 retired 里，照旧。
+    _bt = (restore or {}).get("bt")
+    if _bt is not None and last is not None and os.environ.get("GUJI_UID_RENUMBER_RETIRED") == "1":
+        _was = {int(v) for v in last["map"].values()}
+        for k, u in list(m.map.items()):
+            if int(u) not in _bt.retired:
+                continue
+            nu = nxt()
+            m.map[k] = nu
+            m.lineage[:] = [x for x in m.lineage if not (x.get("revived") and int(x["u"]) == int(u))]
+            if int(u) in _was:
+                m.lineage.append({"u": int(u), "into": nu})
     chars = {c.id: c.c for c in cut.cells if c.c}
     boxes = cut.boxes
     kept_h = _reconcile_halves(last, cut, m)
