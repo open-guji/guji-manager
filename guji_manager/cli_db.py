@@ -530,7 +530,11 @@ def _git_mode_cmd(args, ws_dir: Path, gitmode) -> dict:
             res = gitmode.pull(ws_dir)
             res.update(_git_refresh_shared(ws_dir))
             if not only:        # 单字决定在 D1 text_decision：拉成本机 decisions/ 缓存（不进 git）
+                gitmode.ignore_decisions(ws_dir)
                 res["decisions"] = _decisions_pull(ws_dir, _branch())
+                if res["decisions"].get("error") and not res["decisions"].get("skipped"):
+                    raise gitmode.GitModeError(f"拉单字决定失败，书仓里的人裁不全，停下：{res['decisions']['error']}")
+                gitmode.require_decisions(ws_dir, branch=_branch())
             return res
         if args.action == "push":
             res = _with_web_sync(gitmode.push(ws_dir, dry_run=args.dry_run, only=only), ws_dir, gitmode, args.dry_run)

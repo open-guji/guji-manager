@@ -26,7 +26,11 @@ CALLER = {"kind": "script", "id": "db-push"}
 
 def _dirs(ws_dir: Path, ws: str, branch: str) -> tuple[Path, Path]:
     from ._cv import central_data_dir
-    root = Path(central_data_dir(ws, branch)) / "feedback" / "decisions"
+    from .datastore import gitmode
+    # git 模式书仓：cv 读写的是 <书仓>/feedback/decisions（数据目录就是书仓），落到 ~/.guji-data 会全部读不到（01-01 康熙事故）。
+    # 只是本机缓存（书仓 .gitignore 掉），正本仍在中心库 text_decision。旧 cv 兜底（.central.json＋数据目录软链指书仓）同样走这里。
+    base = Path(ws_dir) if gitmode.is_git_mode(ws_dir) else Path(central_data_dir(ws, branch))
+    root = base / "feedback" / "decisions"
     return root, root / "pending"
 
 
