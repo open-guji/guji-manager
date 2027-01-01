@@ -93,3 +93,30 @@ def test_reused_retired_u_reported_by_page_and_page_filter(tmp_path):
     assert pl["reused"] == [(9, "9:1:1", 60)] and len(pl["probs"]) == 1
     pl = plan(led, c, pages={5})
     assert pl["probs"] == [] and pl["reused"] == [] and pl["new"] == [(f"{B}:5:1:4", 61)]
+
+
+def test_cli_skip_refused_pages(tmp_path, monkeypatch, capsys):
+    import argparse
+    import json
+
+    import pytest
+
+    from guji_manager.uid import cli
+    led = ledger(tmp_path)
+    led.append([make_line(B, 0, None, {}, lineage=[{"u": 60, "gone": True}])])
+    f = tmp_path / "char.json"
+    f.write_text(json.dumps(char({5: {"5:1:1": (10, "甲"), "5:1:2": (11, "乙"), "5:1:3": (12, "丙"), "5:1:4": (61, "丁")},
+                                  9: {"9:1:1": (60, "子")}}, 61)), encoding="utf-8")
+    load = Ledger.load.__func__
+    monkeypatch.setattr(Ledger, "load", classmethod(lambda cls, book, root=None: load(cls, book, root or tmp_path)))
+    monkeypatch.setattr(cli, "_ws", lambda a: None)
+    a = argparse.Namespace(book=B, char=str(f), book_text=None, cell=None, pages=None, allow_gone=None,
+                           skip_refused_pages=False, write=True)
+    with pytest.raises(SystemExit):
+        cli.cmd_adopt(a)
+    assert f"{B}:5:1:4" not in Ledger.load(B).current()          # 缺省整批不写
+    a.skip_refused_pages = True
+    cli.cmd_adopt(a)
+    assert "未入账 9:1:1 u60" in capsys.readouterr().err
+    cur = Ledger.load(B).current()
+    assert cur[f"{B}:5:1:4"] == 61 and cur[f"{B}:9:1:1"] == 40   # 被跳过的页原样
