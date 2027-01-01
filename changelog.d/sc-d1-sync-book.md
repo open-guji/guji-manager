@@ -1,1 +1,1 @@
-- MINOR（1-01，Sheldon-C）：新增 `scripts/d1_to_book_repo.py` 与 workflow `d1-sync-book`：汉书 D1→书仓单向同步（双写），只读 D1、只推书仓，没变化不拉不提交，书仓有非同步提交就停。
+- PATCH（1-01，Sheldon-C）：新增 `scripts/d1_to_book_repo.py` 与 workflow `d1-sync-book`：汉书 D1→书仓单向同步（双写），只读 D1、只推书仓，没变化不拉不提交，书仓有非同步提交就停。
