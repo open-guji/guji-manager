@@ -90,6 +90,20 @@ class _RepoShas:
         return v
 
 
+def corpus_fetch(view):
+    """退役键核页开关表用的读法：git 模式书的 ``corpus/<rel>`` 在书仓里（D1 的 files 行已迁走，Worker /v1/files 取不到，
+    旧写法因此只告警、页开关里的退役键没核，2027-01-01）：本机有书仓检出就读书仓，其余照旧读中心库。"""
+    from .retired_check import fetch_corpus_text
+
+    def _f(ws: str, rel: str):
+        if getattr(view, "git_mode", False) and ws == view.ws and view.git_dir is not None:
+            t = view.raw(ws, f"corpus/{rel}")
+            if t is not None:
+                return t
+        return fetch_corpus_text(ws, rel)
+    return _f
+
+
 def fetch_ws_config(ws_repo: str, dest: Path) -> Path | None:
     """交单端浅取书仓：只落 config／books 到工作树（其余文件按需 ``git show``）。取不到回 None（调用方降为警告）。
     ``ws_repo`` 写 owner/repo（走 gh／https），或本机路径（测试）。"""
@@ -1195,7 +1209,7 @@ def check(spec: dict, *, conn=None, probe: bool = True, only_pins: bool = False,
             if isinstance(spec.get("params"), dict):
                 _x.append(("单子 params", spec["params"]))
             RC.check(res, table=RC.load_table(tree.blob("open_guji_cv/core/retired_params.py")), vol=vol, ref=ref,
-                     layers=layers, ov=ov, extra=_x, ws=view.ws, gws=gws)
+                     layers=layers, ov=ov, extra=_x, ws=view.ws, gws=gws, fetch=corpus_fetch(view))
             return res
         seg_fix_check(repo, commit, ref, vol, gws, spec, res, tree)
         rev_anchor_check(tree, commit, ref, vol, spec, res, view, view.vol_yaml(vol))
@@ -1224,7 +1238,7 @@ def check(spec: dict, *, conn=None, probe: bool = True, only_pins: bool = False,
                                 f"合层时以谁为准看 cv 版本，会静默丢一边的参数；只留 char_decide 一份再交")
         from . import retired_check as RC      # 目标 cv 已退役的键（#32022）；表按单子钉的 cv 提交读
         RC.check(res, table=RC.load_table(tree.blob("open_guji_cv/core/retired_params.py")), vol=vol, ref=ref,
-                 layers=layers, ov=ov, extra=extra, ws=view.ws, gws=gws)
+                 layers=layers, ov=ov, extra=extra, ws=view.ws, gws=gws, fetch=corpus_fetch(view))
         layout_check(spec, layers, ov, vol, res)
         needs_check(spec, layers, ov, vol, res)
         reslope_check(spec, ref, layers, extra, vol, res)
