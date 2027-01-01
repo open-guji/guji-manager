@@ -298,6 +298,20 @@ def unsettled_pages(ws: str, path: Path = UNSETTLED_PAGES) -> set[tuple[int, int
     return out
 
 
+def _repo_codepoints(ws: str) -> str | None:
+    """git 模式的书：从 guji-workspace 书仓远端取 config/codepoints.yaml（本会话／环境有该仓读权限才取得到）；取不到返回 None。"""
+    try:
+        from ..datastore.d1conn import connect
+        row = connect("main").execute("SELECT dir FROM workspaces WHERE ws = ?", [ws]).fetchone()
+        if not row:
+            return None
+        r = subprocess.run(["gh", "api", "-H", "Accept: application/vnd.github.raw", f"repos/guji-workspace/{row[0]}/contents/config/codepoints.yaml"],
+                           capture_output=True, text=True, timeout=120)
+        return r.stdout if r.returncode == 0 and r.stdout.strip() else None
+    except Exception:  # noqa: BLE001 —— 取不到就当没有
+        return None
+
+
 def codepoints_of(ws: str, work: Path) -> dict:
     """本书 ``config/codepoints.yaml`` 的归一表（只读拉单文件）；这部书没有这份配置＝空表。"""
     import yaml
@@ -306,9 +320,21 @@ def codepoints_of(ws: str, work: Path) -> dict:
     (wsdir / ".central.json").write_text(json.dumps({"ws": ws, "branch": "main"}), encoding="utf-8")
     (wsdir / "workspace.yaml").write_text(f"id: {ws}\n", encoding="utf-8")
     env = dict(os.environ, GUJI_DATA_HOME=str(work / "data"))
-    subprocess.run(["guji", "db", "pull", "-w", str(wsdir), "--only", "books/", "config/codepoints.yaml", "config/book_defaults.yaml", "--no-rebuild"],
-                   capture_output=True, text=True, env=env, timeout=600, check=True)
     p = work / "data" / "main" / ws / "config" / "codepoints.yaml"
+    try:
+        subprocess.run(["guji", "db", "pull", "-w", str(wsdir), "--only", "books/", "config/codepoints.yaml", "config/book_defaults.yaml", "--no-rebuild"],
+                       capture_output=True, text=True, env=env, timeout=600, check=True)
+    except subprocess.CalledProcessError:
+        # 书仓为真源的书（git 模式）：中心库里这些文件已清，拉不到；改从书仓远端取码位表，取不到就空表（偏严：只会多拦，不会漏拦）
+        from ..datastore import archived
+        if ws not in archived.git_books():
+            raise
+        body = _repo_codepoints(ws)
+        if body is not None:
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text(body, encoding="utf-8")
+        else:
+            print(f"[ruling] {ws} 是 git 模式，码位表取不到，按空表（不归一，只会多拦）", file=sys.stderr, flush=True)
     return ((yaml.safe_load(p.read_text(encoding="utf-8")) or {}).get("codepoints") or {}) if p.is_file() else {}
 
 
