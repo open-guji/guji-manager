@@ -4,6 +4,7 @@ from guji_manager import waive as _waive
 
 import hashlib
 import json
+import os
 import sqlite3
 import subprocess
 import sys
@@ -434,3 +435,113 @@ def test_reuse_warn_only_when_force_false():
     assert cli._reuse_warn({"force": True, "no_reuse": False})
     assert cli._reuse_warn({"force": True, "no_reuse": True}) is None
     assert cli._reuse_warn({}) is None
+
+
+def _to_git_mode(db, with_manifest_registered=True):
+    """把 WS 改成 git 模式：D1 的 files 行迁走（清单不在 files 表），只剩 source_files 的 sha 登记；册 07 钉 corpus 1（无钉子账）。"""
+    db.execute("CREATE TABLE IF NOT EXISTS db_meta (key TEXT, value TEXT)")
+    db.execute("INSERT INTO db_meta VALUES (?, '1')", (f"git_ws:{WS}",))
+    db.execute("INSERT INTO books VALUES (?,?,?)", (WS, "07", "id: '07'\ncorpus: 1\n"))
+    db.execute("DELETE FROM files WHERE ws = ? AND src_path LIKE 'config/corpus-pack/%'", (WS,))
+    if with_manifest_registered:
+        db.execute("INSERT INTO source_files VALUES (?,?,?)", (WS, "config/corpus-pack/v1/manifest.json", "s"))
+
+
+def test_git_mode_no_repo_warns_not_misblocks(cv_repo, db, monkeypatch):
+    """git 模式、本机没有书仓、单子也没 ws_repo：钉子账在书仓里读不到，只提示没核，不退回「总号＝书库版本」的旧做法（晋书 12、宋书 15，01-01）。"""
+    monkeypatch.delenv("GUJI_WORKSPACE", raising=False)
+    _to_git_mode(db)
+    r = G.check(_spec("07", cv_repo.b), conn=db, probe=False)
+    assert r.problems == [], r.problems
+    assert any("git 模式" in w and "钉子账读不到" in w for w in r.warnings)
+
+
+def test_git_mode_reads_local_repo(cv_repo, db, monkeypatch, tmp_path):
+    """本机有书仓检出：清单与语料文件按书仓现行内容核，书仓里改了的文件照样拦。"""
+    repo = tmp_path / "ws-repo"
+    (repo / "config" / "corpus-pack" / "v1").mkdir(parents=True)
+    (repo / "corpus").mkdir()
+    (repo / "workspace.yaml").write_text(f"id: {WS}\nstorage: git\n")
+    (repo / "corpus" / "hhs.txt").write_bytes(b"t")
+    (repo / "config" / "corpus-pack" / "v1" / "manifest.json").write_text(
+        json.dumps({"items": [{"root": "ws", "path": "corpus/hhs.txt", "sha256": _sha(b"t")}]}))
+    monkeypatch.setenv("GUJI_WORKSPACE", str(repo))
+    _to_git_mode(db)
+    r = G.check(_spec("07", cv_repo.b), conn=db, probe=False)
+    assert not any("读不到" in p or "已改" in p for p in r.problems), r.problems
+    (repo / "corpus" / "hhs.txt").write_bytes(b"changed")
+    r = G.check(_spec("07", cv_repo.b), conn=db, probe=False)
+    assert any("corpus/hhs.txt 已改" in p for p in r.problems)
+
+
+def test_git_mode_local_repo_missing_manifest_blocks_despite_registration(cv_repo, db, monkeypatch, tmp_path):
+    """有书仓检出时：书仓里没有的清单直接拦，source_files 里的旧登记不算数。"""
+    repo = tmp_path / "ws-repo"
+    (repo / "corpus").mkdir(parents=True)
+    (repo / "workspace.yaml").write_text(f"id: {WS}\nstorage: git\n")
+    monkeypatch.setenv("GUJI_WORKSPACE", str(repo))
+    _to_git_mode(db)                                   # source_files 里登记着 v1 清单，书仓里没有
+    r = G.check(_spec("07", cv_repo.b), conn=db, probe=False)
+    assert any("读不到 config/corpus-pack/v1/manifest.json" in p for p in r.problems), r.problems
+
+
+def _ws_remote(tmp_path, with_manifest=True):
+    """本地 git 仓当书仓远端（ws_repo 写路径）：带钉子账 n=2→book=1 与书库清单 v1。"""
+    src = tmp_path / "ws-remote"
+    (src / "config" / "corpus-pack" / "v1").mkdir(parents=True)
+    (src / "config" / "corpus-pack" / "pins").mkdir()
+    (src / "corpus").mkdir()
+    (src / "corpus" / "hhs.txt").write_bytes(b"t")
+    (src / "config" / "corpus-pack" / "pins" / "07.json").write_text(json.dumps({"rows": [{"n": 1, "global": 41, "book": 1, "vol": None}]}))
+    if with_manifest:
+        (src / "config" / "corpus-pack" / "v1" / "manifest.json").write_text(
+            json.dumps({"items": [{"root": "ws", "path": "corpus/hhs.txt", "sha256": _sha(b"t")}]}))
+    _git(src, "init", "-q")
+    _git(src, "add", "-A")
+    _git(src, "commit", "-qm", "x")
+    return src
+
+
+def test_git_mode_fetches_ws_repo_when_no_local_checkout(cv_repo, db, monkeypatch, tmp_path):
+    """没有本机书仓：按单子 ws_repo 浅取 config／books 来核（语料文件按需取单个 blob）；取得到就真核，书仓里缺清单仍拦。"""
+    monkeypatch.delenv("GUJI_WORKSPACE", raising=False)
+    _to_git_mode(db)
+    r = G.check(_spec("07", cv_repo.b, ws_repo=str(_ws_remote(tmp_path))), conn=db, probe=False)
+    assert r.problems == [] and any("语料 corpus 1" in c for c in r.checked), (r.problems, r.checked)
+    r = G.check(_spec("07", cv_repo.b, ws_repo=str(_ws_remote(tmp_path / "b", with_manifest=False))), conn=db, probe=False)
+    assert any("读不到 config/corpus-pack/v1/manifest.json" in p for p in r.problems), r.problems
+
+
+def test_git_mode_no_repo_blocks_on_executor_prep_only(cv_repo, db, monkeypatch):
+    """取不到书仓：交单端只警告；执行机准备段（only_pins）拦下，不跑后面各步。"""
+    monkeypatch.delenv("GUJI_WORKSPACE", raising=False)
+    _to_git_mode(db)
+    r = G.check(_spec("07", cv_repo.b), conn=db, probe=False)
+    assert r.problems == []
+    r = G.check(_spec("07", cv_repo.b), conn=db, probe=False, only_pins=True)
+    assert any("取不到书仓" in p for p in r.problems)
+
+
+def test_fetch_ws_config_token_via_env_and_retry_without(tmp_path, monkeypatch):
+    """令牌走 GIT_CONFIG_* 环境变量（不进命令行、不覆盖环境里已有的条目）；带令牌克隆失败再去掉令牌试一次。"""
+    calls = []
+    for k in list(os.environ):
+        if k.startswith("GIT_CONFIG"):
+            monkeypatch.delenv(k)
+    monkeypatch.setenv("GIT_CONFIG_COUNT", "1")
+    monkeypatch.setenv("GIT_CONFIG_KEY_0", "x.y")
+    monkeypatch.setenv("GIT_CONFIG_VALUE_0", "z")
+
+    def fake_run(cmd, **kw):
+        calls.append((list(cmd), dict(kw.get("env") or {})))
+        return subprocess.CompletedProcess(cmd, 1 if "clone" in cmd and len(calls) == 1 else 0, "", "")
+
+    monkeypatch.setattr(G.subprocess, "run", fake_run)
+    monkeypatch.setenv("GH_TOKEN", "tok123")
+    out = G.fetch_ws_config("guji-workspace/x", tmp_path / "d")
+    assert out == tmp_path / "d"
+    assert not any("tok123" in " ".join(c) or "Authorization" in " ".join(c) for c, _ in calls)      # 命令行里没有令牌
+    first, second = calls[0][1], calls[1][1]
+    assert first["GIT_CONFIG_COUNT"] == "2" and first["GIT_CONFIG_KEY_0"] == "x.y" and first["GIT_CONFIG_KEY_1"] == "http.extraheader"
+    assert first["GIT_CONFIG_VALUE_1"].startswith("Authorization: Basic ")
+    assert second.get("GIT_CONFIG_COUNT") == "1" and "GIT_CONFIG_VALUE_1" not in second            # 第二次去掉令牌

@@ -98,7 +98,7 @@ def test_pin_gate_blocks_on_drift_and_only_warns_when_unreadable(monkeypatch):
     from guji_manager.jobs import submit_gate as SG
     j = _bare_job(monkeypatch)
     bad = GateResult(problems=["5：语料总号 7（底库 b43）对不上目标 cv"])
-    monkeypatch.setattr(SG, "check", lambda sp, probe=True, only_pins=False: bad)
+    monkeypatch.setattr(SG, "check", lambda sp, probe=True, only_pins=False, **k: bad)
     import pytest
     with pytest.raises(R.StageError) as e:
         j._pin_gate({"book": "5"})
@@ -109,6 +109,23 @@ def test_pin_gate_blocks_on_drift_and_only_warns_when_unreadable(monkeypatch):
     monkeypatch.setenv("GUJI_PREP_PIN_GATE", "0")              # 开关已删：设了报错
     with pytest.raises(SystemExit, match="GUJI_PREP_PIN_GATE"):
         j._pin_gate({"book": "5"})
+
+
+def test_pin_gate_fetches_book_repo_first_for_git_mode(monkeypatch, tmp_path):
+    """git 模式的书钉子账、清单在书仓里：准备段核钉前先取书仓，把路径交给预检（执行机上不再误拦，2027-01-01）；取不到只告警。"""
+    from guji_manager.jobs import submit_gate as SG
+    j = _bare_job(monkeypatch)
+    seen = {}
+    monkeypatch.setattr(SG, "check", lambda sp, probe=True, only_pins=False, ws_dir=None: seen.setdefault("d", ws_dir) and GateResult())
+    monkeypatch.setattr(R, "resolve_ws_repo", lambda sp: "guji-workspace/x")
+    monkeypatch.setattr(R.BR, "ensure", lambda repo: (tmp_path, "cloned"))
+    j._pin_gate({"book": "5"})
+    assert seen["d"] == tmp_path
+    seen.clear()
+    monkeypatch.setattr(R.BR, "ensure", lambda repo: (_ for _ in ()).throw(OSError("no cred")))
+    monkeypatch.setattr(SG, "check", lambda sp, probe=True, only_pins=False, ws_dir=None: seen.setdefault("d", "none") and GateResult())
+    j._pin_gate({"book": "5"})
+    assert seen["d"] == "none" and any(l == "warn" and "取书仓失败" in m for l, m in j.events)
 
 
 def test_cv_head_ok_only_when_seed_matches(tmp_path, monkeypatch):
