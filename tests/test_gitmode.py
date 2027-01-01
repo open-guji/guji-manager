@@ -179,3 +179,38 @@ def test_migrate_skips_decisions_cache(tmp_path):
     out = gitmode.migrate_from_data_dir(ws, d)
     assert out["files"] == 1 and not (ws / "feedback/decisions").exists()
     assert "feedback/decisions/" in (ws / ".gitignore").read_text()
+
+
+def test_git_mode_marker_and_data_dir(tmp_path, monkeypatch):
+    """git 模式书仓没有 .central.json：共享层（配置组等）照样要按书名拉，标记取 workspace.yaml 的 id、数据目录就是书仓。"""
+    from guji_manager.datastore import workcopy as wc
+    monkeypatch.delenv("GUJI_DATA_BRANCH", raising=False)
+    (tmp_path / "workspace.yaml").write_text("id: t1\nstorage: git\n", encoding="utf-8")
+    m = wc._marker(tmp_path)
+    assert m and m["ws"] == "t1" and m["branch"] == "main"
+    assert wc.data_dir(tmp_path) == tmp_path
+    (tmp_path / "config").mkdir()
+    (tmp_path / "config" / "book_defaults.yaml").write_text("groups: {config: wenyuange@30}\n", encoding="utf-8")
+    from guji_manager.datastore.shared_pins import config_refs
+    assert config_refs(wc.data_dir(tmp_path)) == [("wenyuange", 30)]
+    # 非 git、无标记：仍然没有
+    plain = tmp_path / "plain"
+    plain.mkdir()
+    (plain / "workspace.yaml").write_text("id: x\n", encoding="utf-8")
+    assert wc._marker(plain) is None
+
+
+def test_git_pull_refreshes_shared(tmp_path, monkeypatch):
+    from guji_manager import cli_db
+    from guji_manager.datastore import workcopy as wc
+    (tmp_path / "workspace.yaml").write_text("id: t1\nstorage: git\n", encoding="utf-8")
+    seen = {}
+    monkeypatch.setattr(wc, "_refresh_readonly_copies", lambda src, ws, **k: seen.setdefault("r", {"group_configs": {"group-wenyuange": 5}}))
+    monkeypatch.setattr(wc, "borrow_entries", lambda ws: [])
+    import guji_manager._cv as cv
+    monkeypatch.setattr(cv, "WorkerSource", lambda **k: object())
+    monkeypatch.setattr(cv, "BlobCache", lambda: object())
+    assert cli_db._git_refresh_shared(tmp_path) == {"shared": {"group_configs": {"group-wenyuange": 5}}}
+    monkeypatch.setattr(wc, "_refresh_readonly_copies", lambda src, ws, **k: {"group_configs": "失败：没有 group-x"})
+    with pytest.raises(SystemExit):
+        cli_db._git_refresh_shared(tmp_path)
