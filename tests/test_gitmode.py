@@ -320,3 +320,18 @@ def test_ws_id_of_reads_marker_then_workspace_yaml(tmp_path):
     assert gitmode.ws_id_of(a) == "zz"                 # 中心库模式：标记优先
     with pytest.raises(FileNotFoundError):
         gitmode.ws_id_of(tmp_path / "plain")
+
+
+def test_clone_or_pull_pushes_unpushed_commits_first(tmp_path, monkeypatch):
+    """缓存里只是提交没推上去：clone_or_pull 先补推再继续，不是直接报错（01-01 康熙卡死）。"""
+    a, b = _clone_pair(tmp_path)
+    (a / "feedback").mkdir()
+    (a / "feedback" / "x.jsonl").write_text("1\n", encoding="utf-8")
+    _run("git", "-c", "user.name=a", "-c", "user.email=a@b", "add", "-A", cwd=a)
+    _run("git", "-c", "user.name=a", "-c", "user.email=a@b", "commit", "-qm", "local", cwd=a)
+    assert "个提交没推上去" in gitmode.unsaved(a)
+    monkeypatch.setenv(gitmode.TOKEN_ENV, "tok")
+    gitmode.clone_or_pull(a, "whatever")
+    assert gitmode.unsaved(a) == ""
+    out = subprocess.run(["git", "-C", str(b), "pull", "-q"], capture_output=True, text=True)
+    assert (b / "feedback" / "x.jsonl").exists()
