@@ -106,7 +106,9 @@ def archived_why(book: str) -> str:
 
 def git_why(book: str) -> str:
     """非空＝这本书以书仓为真源（中心库 db_meta 有 git_ws:<书>）：Actions 里没有它的书仓，读不到账，整本跳过；手动、全量、演练也跳过。"""
-    from guji_manager.datastore import archived
+    from guji_manager.datastore import archived, gitmode
+    if gitmode.actions_ready():        # 配了书仓令牌：克隆书仓带着跑（collect_all.ensure_workspace），不跳
+        return ""
     return archived.GIT_SKIP_WHY if book in archived.git_books() else ""
 
 

@@ -238,6 +238,7 @@ jobs:
         env:
           GUJI_DATA_TOKEN_PROD: ${{ secrets.GUJI_DATA_TOKEN_PROD }}
           GH_TOKEN_WEB: ${{ secrets.GH_FULL_ACCESS_TOKEN }}
+          GUJI_WORKSPACE_TOKEN: ${{ secrets.GH_FULL_ACCESS_TOKEN }}   # 书仓为真源的书：克隆 guji-workspace 书仓带着跑（用户 01-01：用现有个人令牌，不另建）
           GUJI_BOOK_TEXT: ${{ github.workspace }}/book-text
           GUJI_CV_ROOT: ${{ github.workspace }}/open-guji-cv
           GUJI_CV_REPO: ${{ github.workspace }}/open-guji-cv
