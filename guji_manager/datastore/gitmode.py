@@ -450,8 +450,9 @@ def ws_id_of(ws_dir: Path | str) -> str:
     if f.is_file():
         return str(json.loads(f.read_text(encoding="utf-8"))["ws"])
     if is_git_mode(ws_dir):
-        from .pull import workspace_id
-        return str(workspace_id(ws_dir))
+        import yaml                                   # 不 import .pull：gitmode 进 import 环白名单外的大环
+        doc = yaml.safe_load((ws_dir / "workspace.yaml").read_text(encoding="utf-8")) or {}
+        return str(doc.get("id") or ws_dir.name)
     raise FileNotFoundError(f)
 
 
