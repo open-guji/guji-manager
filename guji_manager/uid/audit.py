@@ -138,6 +138,8 @@ def run(*, submit: bool = False, cv: str | None = None, by: str = "GM2", say=pri
     # 每个 ws 只探一行（走 uid_ledger 的主键前缀），不 DISTINCT 扫全表（12-09 D1 读量排查）
     cur.execute("SELECT ws FROM workspaces w WHERE EXISTS (SELECT 1 FROM uid_ledger e WHERE e.ws = w.ws)")
     wss = sorted(r[0] for r in cur.fetchall())
+    from ..datastore import archived, gitmode          # git 模式的书账在书仓（12-31）：本机带着它的书仓才审
+    wss = gitmode.audit_scope(wss, archived.git_books(conn), say)
     gaps = []
     for ws in wss:
         for m in missing(conn, src, ws):

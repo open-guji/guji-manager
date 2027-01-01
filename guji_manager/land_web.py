@@ -1249,6 +1249,16 @@ def skeleton(ws: str, ws_dir: Path, db) -> Path:
 
 
 def _skeleton_body(ws: str, ws_dir: Path, db, data_dir) -> Path:
+    from .datastore import gitmode
+    repo = gitmode.local_repo(ws)
+    if repo is not None:
+        # 书仓为真源的书（git 模式）：不建 D1 骨架，骨架目录直接指向本机书仓，之后 db pull／push --only 都走 git
+        if ws_dir.is_symlink() or ws_dir.exists():
+            import shutil
+            shutil.rmtree(ws_dir) if ws_dir.is_dir() and not ws_dir.is_symlink() else ws_dir.unlink()
+        ws_dir.parent.mkdir(parents=True, exist_ok=True)
+        ws_dir.symlink_to(repo, target_is_directory=True)
+        return repo
     ws_dir.mkdir(parents=True, exist_ok=True)
     (ws_dir / ".central.json").write_text(json.dumps({"ws": ws, "branch": "main"}), encoding="utf-8")
     (ws_dir / "workspace.yaml").write_text(q(db, "SELECT raw FROM workspaces WHERE ws = ?", [ws])[0]["raw"], encoding="utf-8")

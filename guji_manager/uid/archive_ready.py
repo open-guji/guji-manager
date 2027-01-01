@@ -63,7 +63,9 @@ def run(*, days: int = QUIET_DAYS, ws_only: str | None = None, say=print, now: d
     conn = d1conn.connect()
     cur = conn.cursor()
     cur.execute("SELECT ws FROM workspaces w WHERE EXISTS (SELECT 1 FROM uid_ledger e WHERE e.ws = w.ws)")
-    wss = sorted(r[0] for r in cur.fetchall() if not ws_only or r[0] == ws_only)
+    from ..datastore import archived, gitmode          # git 模式的书账在书仓（12-31）：本机带着它的书仓才看
+    wss = gitmode.audit_scope([r[0] for r in cur.fetchall()], archived.git_books(conn), say)
+    wss = [w for w in wss if not ws_only or w == ws_only]
     if open_jobs is None:
         open_jobs = _open_jobs_fn()
     out: list[dict] = []
