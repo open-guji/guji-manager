@@ -13,7 +13,7 @@
 - 按条目 ``cr:i:<书>:<条目>:<voter>`` ＝ ``/api/cellreview?items=1&book=`` 读到的（现行，网站 11-27 起只写这一种）；
 - 按单版 ``cr:<rev>:<书>:<格>:<voter>``：已退役，旧票 986 张只读留在库里，本模块不再读（2026-11-29）。
 
-改字／一段／专名（``kind=charfix``）的值是 ``fixes.jsonl`` 的一行（``cf:``／``cs:``／``ce:`` 键）。
+改字／一段／专名（``kind=charfix``；2027-01-01 起 Worker 存成 feedback 行，读出形状不变）的值是 ``fixes.jsonl`` 的一行（``cf:``／``cs:``／``ce:`` 键）。
 
 **排序**：KV 列键按键名字典序回，这里也按 ``key`` 排，让产出与 ``--from-kv`` 逐字节一致（同格同来源取最新时，
 时间相同才看先后）。读令牌：``GUJI_DATA_TOKEN``、``GUJI_DATA_TOKEN_PROD``、``GUJI_DATA_TOKEN_READ`` 依次试，401 换下一把
