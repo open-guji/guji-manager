@@ -1,1 +1,0 @@
-- `guji uid adopt-book-text --skip-refused-pages`：只有「作废号又被 book-text 使用」的拒绝时，那些页整页不写、逐格列出，其余页照常补登（汉书 07、09 第 2 页，01-01）。缺省不变，有一条拒绝就整批不写。
