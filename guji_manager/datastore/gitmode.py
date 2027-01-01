@@ -309,6 +309,18 @@ def local_read(sql: str, params) -> tuple[list, list] | None:
     return cols, [tuple(r) for r in cur.fetchall()]
 
 
+def ignore_decisions(ws_dir: Path | str) -> None:
+    """保证书仓不会提交 feedback/decisions（本机缓存）：.gitignore 没写就记进 .git/info/exclude。"""
+    ws_dir = Path(ws_dir)
+    if _git(ws_dir, "check-ignore", "-q", "feedback/decisions/x.jsonl", check=False).returncode == 0:
+        return
+    ex = ws_dir / ".git" / "info" / "exclude"
+    if ex.parent.parent.is_dir():
+        ex.parent.mkdir(parents=True, exist_ok=True)
+        with ex.open("a", encoding="utf-8") as f:
+            f.write("\nfeedback/decisions/\n")
+
+
 # ---- 网站要读的表（待审条目）从书仓同步进 D1 ----
 WEB_PATHS = ("feedback/lists/pending/", "feedback/notes/")   # notes＝ai_notes：待审页的 AI 摘要块读它
 _SYNCED_REF = "guji-web-synced"

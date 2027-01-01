@@ -22,3 +22,7 @@ def test_real_registry_holds_mai_jing_and_sanguozhi_vols():
     got = registry_held_vols("988g44mdch", ["01", "02", "03", "06", "07", "11", "13", "14"])
     assert set(got) == {"01", "02", "07", "13"}     # 01-01 10:16Z：03 05 06 08 09 10 11 14 已入账放开
     assert set(registry_held_vols("988g25ri0x", ["01", "03"])) == set()
+
+
+def test_hanshu_only_07_held():
+    assert set(registry_held_vols("988g89tszv", ["06", "07", "08"])) == {"07"}

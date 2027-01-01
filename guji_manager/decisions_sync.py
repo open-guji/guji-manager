@@ -26,8 +26,33 @@ CALLER = {"kind": "script", "id": "db-push"}
 
 def _dirs(ws_dir: Path, ws: str, branch: str) -> tuple[Path, Path]:
     from ._cv import central_data_dir
-    root = Path(central_data_dir(ws, branch)) / "feedback" / "decisions"
+    from .datastore import gitmode
+    # git 模式书仓：cv 读写的是 <书仓>/feedback/decisions（数据目录就是书仓），落到 ~/.guji-data 会全部读不到（01-01 康熙事故）。
+    # 只是本机缓存（书仓 .gitignore 掉），正本仍在中心库 text_decision。旧 cv 兜底（.central.json＋数据目录软链指书仓）同样走这里。
+    base = Path(ws_dir) if gitmode.is_git_mode(ws_dir) else Path(central_data_dir(ws, branch))
+    root = base / "feedback" / "decisions"
     return root, root / "pending"
+
+
+def require_decisions(ws_dir: Path | str, *, branch: str = "main", client=None) -> None:
+    """git 模式的书：书仓里一份单字决定缓存都没有、而中心库有本书的决定时报错停下（不许按「没有人裁」往下跑）。
+    非 git 模式直接放过。中心库读不到也报错（核不了就当没拉到）。"""
+    from .datastore import gitmode
+    ws_dir = Path(ws_dir)
+    if not gitmode.is_git_mode(ws_dir):
+        return
+    d = ws_dir / "feedback" / "decisions"
+    if any(d.glob("*.jsonl")):
+        return
+    from ._cv import workspace_id
+    ws = str(workspace_id(ws_dir))
+    try:
+        rows = (client or DecisionsClient(branch=branch)).rows_page(ws, since_seq=0)[0]
+    except Exception as e:  # noqa: BLE001
+        raise gitmode.GitModeError(f"{ws}：书仓里没有 feedback/decisions，中心库又读不到（{e}），不能当没有人裁往下跑") from None
+    if rows:
+        raise gitmode.GitModeError(f"{ws}：中心库有本书的单字决定，书仓 feedback/decisions 里一条都没有（没拉到或落错目录）。"
+                           f"先 `guji db pull -w {ws_dir}`；还不行就停下报 CV0")
 
 
 def _safe_book(book: str) -> str:
