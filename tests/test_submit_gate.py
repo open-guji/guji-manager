@@ -4,6 +4,7 @@ from guji_manager import waive as _waive
 
 import hashlib
 import json
+import os
 import sqlite3
 import subprocess
 import sys
@@ -509,3 +510,38 @@ def test_git_mode_fetches_ws_repo_when_no_local_checkout(cv_repo, db, monkeypatc
     assert r.problems == [] and any("语料 corpus 1" in c for c in r.checked), (r.problems, r.checked)
     r = G.check(_spec("07", cv_repo.b, ws_repo=str(_ws_remote(tmp_path / "b", with_manifest=False))), conn=db, probe=False)
     assert any("读不到 config/corpus-pack/v1/manifest.json" in p for p in r.problems), r.problems
+
+
+def test_git_mode_no_repo_blocks_on_executor_prep_only(cv_repo, db, monkeypatch):
+    """取不到书仓：交单端只警告；执行机准备段（only_pins）拦下，不跑后面各步。"""
+    monkeypatch.delenv("GUJI_WORKSPACE", raising=False)
+    _to_git_mode(db)
+    r = G.check(_spec("07", cv_repo.b), conn=db, probe=False)
+    assert r.problems == []
+    r = G.check(_spec("07", cv_repo.b), conn=db, probe=False, only_pins=True)
+    assert any("取不到书仓" in p for p in r.problems)
+
+
+def test_fetch_ws_config_token_via_env_and_retry_without(tmp_path, monkeypatch):
+    """令牌走 GIT_CONFIG_* 环境变量（不进命令行、不覆盖环境里已有的条目）；带令牌克隆失败再去掉令牌试一次。"""
+    calls = []
+    for k in list(os.environ):
+        if k.startswith("GIT_CONFIG"):
+            monkeypatch.delenv(k)
+    monkeypatch.setenv("GIT_CONFIG_COUNT", "1")
+    monkeypatch.setenv("GIT_CONFIG_KEY_0", "x.y")
+    monkeypatch.setenv("GIT_CONFIG_VALUE_0", "z")
+
+    def fake_run(cmd, **kw):
+        calls.append((list(cmd), dict(kw.get("env") or {})))
+        return subprocess.CompletedProcess(cmd, 1 if "clone" in cmd and len(calls) == 1 else 0, "", "")
+
+    monkeypatch.setattr(G.subprocess, "run", fake_run)
+    monkeypatch.setenv("GH_TOKEN", "tok123")
+    out = G.fetch_ws_config("guji-workspace/x", tmp_path / "d")
+    assert out == tmp_path / "d"
+    assert not any("tok123" in " ".join(c) or "Authorization" in " ".join(c) for c, _ in calls)      # 命令行里没有令牌
+    first, second = calls[0][1], calls[1][1]
+    assert first["GIT_CONFIG_COUNT"] == "2" and first["GIT_CONFIG_KEY_0"] == "x.y" and first["GIT_CONFIG_KEY_1"] == "http.extraheader"
+    assert first["GIT_CONFIG_VALUE_1"].startswith("Authorization: Basic ")
+    assert second.get("GIT_CONFIG_COUNT") == "1" and "GIT_CONFIG_VALUE_1" not in second            # 第二次去掉令牌

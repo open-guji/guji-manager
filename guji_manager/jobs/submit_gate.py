@@ -96,20 +96,33 @@ def fetch_ws_config(ws_repo: str, dest: Path) -> Path | None:
     dest = Path(dest)
     url = ws_repo if Path(ws_repo).exists() else f"https://github.com/{ws_repo}.git"
     token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")
-    cmd = ["git"]
-    if token and url.startswith("https://github.com/"):
+    envs = []
+    if token and url.startswith("https://github.com/"):      # 令牌走 GIT_CONFIG_* 环境变量，不放命令行（ps 看得见）
         import base64
-        cmd += ["-c", "http.extraheader=Authorization: Basic " + base64.b64encode(f"x-access-token:{token}".encode()).decode()]
-    try:
-        r = subprocess.run([*cmd, "clone", "-q", "--depth", "1", "--filter=blob:none", "--no-checkout", url, str(dest)],
-                           capture_output=True, text=True, timeout=300)
-        if r.returncode != 0:
-            return None
-        subprocess.run(["git", "-C", str(dest), "sparse-checkout", "set", "--no-cone", "/config/", "/books/"], capture_output=True, timeout=60)
-        r = subprocess.run([*cmd, "-C", str(dest), "checkout", "-q", "HEAD"], capture_output=True, text=True, timeout=300)
-        return dest if r.returncode == 0 else None
-    except (subprocess.SubprocessError, OSError):
-        return None
+        try:
+            n = int(os.environ.get("GIT_CONFIG_COUNT") or 0)         # 环境里已有的 GIT_CONFIG_* 条目（代理配置等）留着，在后面追加
+        except ValueError:
+            n = 0
+        e = dict(os.environ, GIT_TERMINAL_PROMPT="0", GIT_CONFIG_COUNT=str(n + 1), **{
+            f"GIT_CONFIG_KEY_{n}": "http.extraheader",
+            f"GIT_CONFIG_VALUE_{n}": "Authorization: Basic " + base64.b64encode(f"x-access-token:{token}".encode()).decode()})
+        envs.append(e)
+    envs.append(dict(os.environ, GIT_TERMINAL_PROMPT="0"))   # 带令牌被拒（令牌对这个仓无权限会 403）就去掉令牌再试一次：公开仓不需要
+    for env in envs:
+        try:
+            shutil.rmtree(dest, ignore_errors=True)
+            r = subprocess.run(["git", "clone", "-q", "--depth", "1", "--filter=blob:none", "--no-checkout", url, str(dest)],
+                               capture_output=True, text=True, timeout=300, env=env)
+            if r.returncode != 0:
+                continue
+            subprocess.run(["git", "-C", str(dest), "sparse-checkout", "set", "--no-cone", "/config/", "/books/"],
+                           capture_output=True, timeout=60, env=env)
+            r = subprocess.run(["git", "-C", str(dest), "checkout", "-q", "HEAD"], capture_output=True, text=True, timeout=300, env=env)
+            if r.returncode == 0:
+                return dest
+        except (subprocess.SubprocessError, OSError):
+            continue
+    return None
 
 
 class CentralView:
@@ -1164,7 +1177,9 @@ def check(spec: dict, *, conn=None, probe: bool = True, only_pins: bool = False,
                 shutil.rmtree(_tmp, ignore_errors=True)
                 _tmp = None
         view = CentralView(cur, ws, git_dir=git_dir, git_mode=git_mode)
-        if git_mode and view.git_dir is None:
+        if git_mode and view.git_dir is None and only_pins:      # 执行机准备段：取不到书仓就拦（交单端只警告，以免网络不通挡交单）
+            res.problems.append(f"{vol}：书仓为真源（git 模式）而这台机器取不到书仓，语料钉核不了；先把书仓取好（书仓凭据），不跑准备和后面各步")
+        elif git_mode and view.git_dir is None:
             res.warnings.append(f"{vol}：书仓为真源（git 模式）而本机没有书仓检出（GUJI_WORKSPACE 没指向它）：基础配置、册 yaml、钉子账在 D1 里已迁走，"
                                 "可能读空，语料与配置引用的核对不完整；请在书仓里交单")
         layers, gws, notes = config_layers(view, vol)
