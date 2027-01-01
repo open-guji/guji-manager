@@ -373,8 +373,10 @@ PERF_HOOKS: dict[str, dict] = {
     # seed_admit 在函数里现 import 的（调用时才按模块属性取，换模块属性就生效）
     "open_guji_cv.clustering.exclusions": {"funcs": ("excluded_ids",)},
     "open_guji_cv.clustering.note_lexicon": {"funcs": ("load_lexicon", "match_segment")},
-    "open_guji_cv.feedback.bindings": {"funcs": ("rebind_library_shapes",)},
-    "open_guji_cv.feedback.lookup": {"funcs": ("human_chars",)},
+    # 01-01 第六轮：定字里 rebind＋human_chars 每页约 1.5 s（每页 1.5 次、每次 0.7＋0.3 s），拆开看是读事件、逐页签名还是现算绑定
+    "open_guji_cv.feedback.bindings": {"funcs": ("rebind_library_shapes", "book_bindings", "_sorted_events", "_verdict_events",
+                                                 "_return_trigger_events", "page_state", "compute_page", "u_shadowed_ids")},
+    "open_guji_cv.feedback.lookup": {"funcs": ("human_chars", "stale_human_marks")},
     "open_guji_cv.steps.align_ref": {"funcs": ("rare_topk_map",)},
     # ── 2026-11-25 第三轮：切字、识字里的新热点（11-18～25 row_segment 13 s/页、rare_candidates 4 s/页、column_band 4 s/页，
     # 之前都没有分段）＋读缓存图。各步的 `render`（冷缓存再生）由 `_render_hooks()` 按 STEPS 现列，不写死在这里。
