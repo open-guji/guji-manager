@@ -39,8 +39,29 @@ SOFT_MAX = 3
 
 
 def first_entry_rows(rows: list) -> list:
-    """第一次进库的字：lib_missing 且本书库 0 例（detail 以 all_zero 开头）。2c 判停要求清零（12-15 复盘）。"""
+    """第一次进库的字：lib_missing 且本书库 0 例（detail 以 all_zero 开头）。2c 判停看过关线（``first_entry_verdict``；原 12-15 复盘要求清零，2027-01-01 用户改为压到低水平）。"""
     return [x for x in rows if x["reason"] == "lib_missing" and str(x.get("detail", "")).startswith("all_zero")]
+
+
+# 2c 过关线（用户 2027-01-01 定：不再要求清零，压到低水平即可；认不出的字本步清不掉）：
+# 单册残余 ≤ 15 格、同一个字 ≤ 5 格（批内「残余 ≤ 本批待审 1%」见 plugins/guji/scripts/first_entry_batch.py，单册闸看不到整批）。
+# 每个残余格须在收口单写明去处（转 2d 形近字／转改字或 3a／认不出留待审），闸数不了这一条。
+FIRST_ENTRY_MAX_VOL = 15
+FIRST_ENTRY_MAX_CHAR = 5
+
+
+def first_entry_verdict(rows: list, max_vol: int = FIRST_ENTRY_MAX_VOL, max_char: int = FIRST_ENTRY_MAX_CHAR,
+                        routed: set | None = None) -> dict:
+    """2c 过关线：{ok, n, over_vol, over_chars:{字: 格数}, max_vol, max_char, routed}。n=0 恒过。
+    ``routed``：已转走的格号（转 2d 形近字、转改字或 3a，收口单写了去处）——不算进 2c 残余，由接收的那一步自己的闸管。"""
+    routed = routed or set()
+    all_fe = first_entry_rows(rows)
+    fe = [x for x in all_fe if x.get("cell") not in routed]
+    per = Counter(x["ref"] for x in fe if x["ref"])
+    over_chars = {c: k for c, k in per.most_common() if k > max_char}
+    over_vol = len(fe) > max_vol
+    return {"ok": not over_vol and not over_chars, "n": len(fe), "over_vol": over_vol,
+            "over_chars": over_chars, "max_vol": max_vol, "max_char": max_char, "routed": len(all_fe) - len(fe)}
 
 
 def lib_count_fn(ws: Path, text_id: str):
@@ -864,6 +885,12 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--force", action="store_true", help="有算法再处理也往下走（只在人定放行时用）")
     ap.add_argument("--allow-first-entry", action="store_true",
                     help="本书库 0 例的新字（lib_missing/all_zero）还有剩也往下走（2c 没做完时的人定放行，须在收口单写明）")
+    ap.add_argument("--first-entry-max-vol", type=int, default=FIRST_ENTRY_MAX_VOL,
+                    help=f"2c 过关线：本册库 0 例新字（lib_missing/all_zero）残余格数上限（缺省 {FIRST_ENTRY_MAX_VOL}，超了要先入库或定口径）")
+    ap.add_argument("--first-entry-max-char", type=int, default=FIRST_ENTRY_MAX_CHAR,
+                    help=f"2c 过关线：同一个字的残余格数上限（缺省 {FIRST_ENTRY_MAX_CHAR}，超了是系统性问题，先定口径）")
+    ap.add_argument("--first-entry-routed", default="", metavar="文件",
+                    help="2c 过关线：已转走的格号清单（每行一个或 TSV 首列；转 2d 形近字／转改字或 3a，收口单写明去处），不算 2c 残余")
     ap.add_argument("--allow-no-hardgate", default="", metavar="理由",
                     help="--gate-only：切分硬闸证据缺／不过／不是本包也过 2d 出口（人定放行时用，理由记进 step2_exit.json）")
     ap.add_argument("--allow-no-pair", default="", metavar="理由",
@@ -962,12 +989,28 @@ def main(argv: list[str] | None = None) -> int:
                     x["fate"] = "留人审（切分残留，--force）"
     if s["first_entry"]:
         chars = "".join(s["first_entry_chars"])
-        print(f"✗ 第一次进库的新字还有 {s['first_entry']} 格（{len(s['first_entry_chars'])} 字：{chars[:60]}），2c 没做完：先出新字快审页入库再出 v0.1"
-              f"（guji-agent「lib_missing 新字快审」；清单 {out}/cells.tsv 里 detail=all_zero:*）")
-        if not a.allow_first_entry:
-            if not a.gate_only:
-                return 2
-            stop = True
+        _routed = set()
+        if a.first_entry_routed:
+            _routed = {ln.split("\t")[0].strip() for ln in Path(a.first_entry_routed).read_text(encoding="utf-8").splitlines() if ln.strip()}
+            _routed = {c if c.count(":") == 3 else f"{book}:{c}" for c in _routed}
+        fv = first_entry_verdict(g["rows"], a.first_entry_max_vol, a.first_entry_max_char, _routed)
+        if fv["ok"]:
+            print(f"✓ 2c 过关线：第一次进库的新字残余 {fv['n']} 格（{len(s['first_entry_chars'])} 字：{chars[:60]}），"
+                  f"在线内（单册 ≤{fv['max_vol']}、单字 ≤{fv['max_char']}；已转走不计 {fv['routed']} 格）；这些格留待审，须在收口单写明去处"
+                  f"（清单 {out}/cells.tsv 里 detail=all_zero:*；整批 ≤1% 用 first_entry_batch.py 核）")
+        else:
+            why = []
+            if fv["over_vol"]:
+                why.append(f"本册 {fv['n']} 格 > {fv['max_vol']}")
+            if fv["over_chars"]:
+                why.append("单字超 " + str(fv["max_char"]) + "：" + "、".join(f"{c}{k}格" for c, k in fv["over_chars"].items()))
+            print(f"✗ 第一次进库的新字还有 {s['first_entry']} 格（{len(s['first_entry_chars'])} 字：{chars[:60]}），超 2c 过关线（{'；'.join(why)}）："
+                  f"先出新字快审页入库，或系统性的先定口径，再出 v0.1"
+                  f"（guji-agent「lib_missing 新字快审」；清单 {out}/cells.tsv 里 detail=all_zero:*）")
+            if not a.allow_first_entry:
+                if not a.gate_only:
+                    return 2
+                stop = True
     if a.gate_only:
         from . import step2_exit
         ok = step2_exit.check(py, ws, book, a.label, env, out,

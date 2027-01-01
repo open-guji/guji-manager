@@ -1,0 +1,1 @@
+- MINOR（2027-01-01，WYG 汉书 2c，用户定）：2c 出口不再要求 `first_entry == 0`：`guji text launch prepare` 的首次进库新字（lib_missing/all_zero）改看过关线——单册残余 ≤15 格、同一字 ≤5 格过（`--first-entry-max-vol`／`--first-entry-max-char` 可调），超了照旧退出 2；`--allow-first-entry` 仍可人定放行；新增 `launch.v01.first_entry_verdict`。整批 ≤1% 由 guji-agent `first_entry_batch.py` 核。
