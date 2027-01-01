@@ -1121,7 +1121,7 @@ def probe_check(tree_dir: Path, vol: str, layers, overrides: dict, found: dict[s
 # ---------------------------------------------------------------- 入口
 
 
-def check(spec: dict, *, conn=None, probe: bool = True, only_pins: bool = False) -> GateResult:
+def check(spec: dict, *, conn=None, probe: bool = True, only_pins: bool = False, ws_dir: Path | str | None = None) -> GateResult:
     """按单子（``SP.normalize`` 之后：``cv`` 是 40 位提交、``cv_ref`` 原文）核这一册。"""
     from .book_check import find_ws
     from . import spec as SP
@@ -1154,6 +1154,8 @@ def check(spec: dict, *, conn=None, probe: bool = True, only_pins: bool = False)
         git_mode = ws in _arch.git_books(conn)
         rw = _gm._repo_and_ws() if git_mode else None
         git_dir = rw[0] if rw and rw[1] == ws else None
+        if git_mode and git_dir is None and ws_dir is not None and _gm.is_git_mode(ws_dir):   # 调用方（执行机准备段）已取好书仓
+            git_dir = Path(ws_dir)
         if git_mode and git_dir is None and spec.get("ws_repo"):       # 本机没有书仓检出：按单子的 ws_repo 浅取 config／books 来核
             import tempfile
             _tmp = tempfile.mkdtemp(prefix="guji-gate-ws-")

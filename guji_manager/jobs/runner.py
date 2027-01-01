@@ -611,9 +611,16 @@ class Job:
         _reject_env("GUJI_PREP_PIN_GATE", "不用设：准备段钉检查恒开")
         if self.dry:
             return
+        ws_dir = None
+        ws_repo = resolve_ws_repo(sp) if sp.get("book") else None
+        if ws_repo:                     # git 模式的书：钉子账、清单在书仓里（D1 已迁走），先取书仓再核；取不到不挡（闸按 ws_repo 浅取或降为警告）
+            try:
+                ws_dir, _how = BR.ensure(ws_repo)
+            except Exception as e:  # noqa: BLE001
+                self.ev(f"准备前取书仓失败（{type(e).__name__}: {str(e)[:120]}），语料钉只能凭 D1／浅取核", level="warn")
         try:
             from . import submit_gate as SG
-            g = SG.check(sp, probe=False, only_pins=True)
+            g = SG.check(sp, probe=False, only_pins=True, ws_dir=ws_dir)
         except Exception as e:  # noqa: BLE001 —— 核不成不挡跑，照旧往下
             self.ev(f"准备前核语料钉没做成：{type(e).__name__}: {str(e)[:200]}", level="warn")
             return
