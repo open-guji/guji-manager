@@ -432,10 +432,13 @@ def clone_or_pull(ws_dir: Path | str, repo: str, *, org: str = WS_ORG) -> Path:
 def unsaved(ws_dir: Path | str) -> str:
     """书仓工作区里还没推上去的东西（未提交改动、未推提交）；干净返回空串。读不出来也当有（宁可报错别删）。"""
     ws_dir = Path(ws_dir)
-    st = _git(ws_dir, "status", "--porcelain", check=False)
-    if st.returncode:
-        return "git status 失败"
-    dirty = [l for l in st.stdout.splitlines() if l.strip()]
+    scope = _scope_args(ws_dir)      # 只看数据范围：收单自己写的 reports/ 等不算「没推的改动」
+    dirty = []
+    if scope:
+        st = _git(ws_dir, "status", "--porcelain", "--", *scope, check=False)
+        if st.returncode:
+            return "git status 失败"
+        dirty = [l for l in st.stdout.splitlines() if l.strip()]
     if dirty:
         return f"未提交 {len(dirty)} 处（如 {dirty[0][:60]}）"
     ahead = _git(ws_dir, "rev-list", "--count", "@{u}..HEAD", check=False)

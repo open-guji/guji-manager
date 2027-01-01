@@ -297,5 +297,9 @@ def test_unsaved_reports_dirty_and_unpushed(tmp_path):
     r = tmp_path / "r"
     subprocess.run(["git", "init", "-q", str(r)], check=True)
     assert G.unsaved(r) == ""            # 空仓干净
-    (r / "a.txt").write_text("x")
+    (r / "reports").mkdir()
+    (r / "reports" / "x.txt").write_text("x")
+    assert G.unsaved(r) == ""            # reports/ 不在数据范围，不算脏
+    (r / "books").mkdir()
+    (r / "books" / "a.txt").write_text("x")
     assert "未提交" in G.unsaved(r)
