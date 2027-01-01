@@ -545,3 +545,27 @@ def test_fetch_ws_config_token_via_env_and_retry_without(tmp_path, monkeypatch):
     assert first["GIT_CONFIG_COUNT"] == "2" and first["GIT_CONFIG_KEY_0"] == "x.y" and first["GIT_CONFIG_KEY_1"] == "http.extraheader"
     assert first["GIT_CONFIG_VALUE_1"].startswith("Authorization: Basic ")
     assert second.get("GIT_CONFIG_COUNT") == "1" and "GIT_CONFIG_VALUE_1" not in second            # 第二次去掉令牌
+
+
+def test_retired_check_reads_page_switches_from_book_repo_in_git_mode(db, tmp_path, monkeypatch):
+    """git 模式书的 corpus/page_switches.jsonl 在书仓里、D1 取不到：有书仓检出就读书仓，页开关里的退役键照核（不再只告警）。"""
+    import json as _json
+    from guji_manager.jobs import retired_check as RC
+    repo = tmp_path / "repo"
+    (repo / "corpus").mkdir(parents=True)
+    (repo / "corpus" / "ps.jsonl").write_text(_json.dumps({"book": "2", "step": "cell_shrink", "pages": [1],
+                                                           "set": {"manual_fit_clamp": True}}) + "\n")
+    table = {"cell_shrink.manual_fit_clamp": (False, "0.12.46")}
+    layers = [("册 yaml", {"page_switches": "ps.jsonl"})]
+    monkeypatch.setattr(RC, "fetch_corpus_text", lambda ws, rel, client=None: None)      # D1 取不到（已迁走）
+    view = G.CentralView(db.cursor(), WS, git_dir=repo, git_mode=True)
+    res = G.GateResult()
+    hits = RC.check(res, table=table, vol="2", ref="v0.12.47", layers=layers, ov={}, extra=[], ws=WS, gws=None,
+                    fetch=G.corpus_fetch(view))
+    assert len(hits) == 1 and not res.warnings
+    # 没有书仓检出：退回中心库读法，取不到就只告警（老行为）
+    view2 = G.CentralView(db.cursor(), WS, git_dir=None, git_mode=True)
+    res2 = G.GateResult()
+    assert RC.check(res2, table=table, vol="2", ref="v0.12.47", layers=layers, ov={}, extra=[], ws=WS, gws=None,
+                    fetch=G.corpus_fetch(view2)) == []
+    assert res2.warnings
