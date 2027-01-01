@@ -1,1 +1,0 @@
-- 归档前查借库：`guji db archive-book` 发现还有工作区的 `glyph_lib.borrow` 借着这本书就拒绝（归档删库后借它的书 db-pull 会报「借到 0 行」，12-31 殿本 98y4ks162q #33200）；确要归档加 `--waive archive_lender_ok=<理由> --ticket <号>`。新函数 `book_archive.borrowers_of`。
