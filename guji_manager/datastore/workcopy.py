@@ -85,9 +85,29 @@ class GlyphHooks:
 
 # ---- 布局 ----
 
+def _git_marker(ws_dir) -> dict | None:
+    """git 模式的书仓没有 ``.central.json``：借来的共享层（配置组、底库、码表、借字形库）仍要按书名从中心库拉。
+    返回 ``{ws, branch}``（ws 取 workspace.yaml 的工作区号，分支取 ``GUJI_DATA_BRANCH``，缺省 main）；不是 git 模式返回 None。"""
+    from .gitmode import is_git_mode
+    if not is_git_mode(ws_dir):
+        return None
+    from .._cv import workspace_id
+    try:
+        ws = str(workspace_id(Path(ws_dir)))
+    except BaseException:  # noqa: BLE001
+        return None
+    return {"ws": ws, "branch": os.environ.get("GUJI_DATA_BRANCH") or "main"}
+
+
+def _marker(ws_dir) -> dict | None:
+    return central_marker(Path(ws_dir)) or _git_marker(ws_dir)
+
+
 def data_dir(ws_dir: Path) -> Path:
     m = central_marker(Path(ws_dir))
     if not m:
+        if _git_marker(ws_dir):                      # git 模式：数据就在书仓里
+            return Path(ws_dir)
         raise SystemExit(f"{ws_dir} 还没迁到中心库（没有 {CENTRAL_MARKER}）：先 guji db migrate -w {ws_dir}")
     return central_data_dir(str(m["ws"]), str(m.get("branch") or "main"))
 
@@ -1179,7 +1199,7 @@ def borrow_stores(src, ws_dir: Path, *, cache=None, bucket: str = "main") -> tup
     from .._cv import borrowed_store
     from .materialize import MaterializeError
     ws_dir = Path(ws_dir)
-    m = central_marker(ws_dir) or {}
+    m = _marker(ws_dir) or {}
     own, branch = str(m.get("ws") or ""), str(m.get("branch") or "main")
     dirs: list[Path] = []
     sig: list[str] = []
@@ -1227,7 +1247,7 @@ def uses_corpus_base(ws_dir: Path) -> bool:
     """这个工作区的书库清单有没有写 ``base:``（两级清单，共享方案 S2）。"""
     from .._cv import BASE_WS, manifest_path, versions
     ws_dir = Path(ws_dir)
-    if (central_marker(ws_dir) or {}).get("ws") == BASE_WS:
+    if (_marker(ws_dir) or {}).get("ws") == BASE_WS:
         return False
     for v in versions(ws_dir):
         try:
@@ -1242,7 +1262,7 @@ def refresh_corpus_base(src, ws_dir: Path, *, cache=None, bucket: str = "main", 
     """书库清单用到底库（或 ``always``）时，把 ``corpus-base`` 的底库清单拉成只读副本。返回 rev；用不到返回 None。"""
     from .._cv import BASE_DIR, BASE_WS
     from .materialize import MaterializeError
-    m = central_marker(Path(ws_dir)) or {}
+    m = _marker(ws_dir) or {}
     if not m or m.get("ws") == BASE_WS or not (always or uses_corpus_base(ws_dir)):
         return None
     try:
@@ -1259,7 +1279,7 @@ def refresh_pua_table(src, ws_dir: Path, *, cache=None, bucket: str = "main", al
     用不到返回 None。钉了却拉不到报错（不能悄悄读空表）；``always`` 时 ``pua-wenyuange`` 库里还没有不算错。"""
     from .shared_pins import ALL_WS, PUA_WS, pins_in, pua_ws
     from .materialize import MaterializeError
-    m = central_marker(Path(ws_dir)) or {}
+    m = _marker(ws_dir) or {}
     if not m or m.get("ws") in ALL_WS:
         return None
     try:
@@ -1290,7 +1310,7 @@ def refresh_group_configs(src, ws_dir: Path, *, cache=None, bucket: str = "main"
     ``groups.model: [<组>@<版>]`` 点名的组共用模型同样拉、同样缺了报错（12-28；不点名的书不受影响）。"""
     from .shared_pins import config_refs, group_shared_models, model_refs, models_dir, rename_warning, version_file
     from .materialize import MaterializeError
-    m = central_marker(Path(ws_dir)) or {}
+    m = _marker(ws_dir) or {}
     if not m or str(m.get("ws") or "").startswith(GROUP_PREFIX):
         return {}
     refs = config_refs(data_dir(Path(ws_dir)))
