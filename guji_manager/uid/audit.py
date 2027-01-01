@@ -129,7 +129,17 @@ def pinned_cv(conn, ws: str, book: str) -> str | None:
     return str(v) if v else None
 
 
-def run(*, submit: bool = False, cv: str | None = None, by: str = "GM2", say=print) -> dict:
+def paused_books() -> dict[str, str]:
+    """例外登记（tools/dianjiao/ai_hold/账校准登记表.tsv，机制 uid_audit_skip、状态 暂停）里暂不自检的书 → 原因。
+    ws 列写书 ID 或工作区名；读不出登记表就当没有（自检照跑，最多多交几张会失败的单）。"""
+    try:
+        from .. import account_registry
+        return account_registry.holds("uid_audit_skip")
+    except Exception:  # noqa: BLE001
+        return {}
+
+
+def run(*, submit: bool = False, cv: str | None = None, by: str = "GM", say=print) -> dict:
     from ..datastore import d1conn
     from ..datastore.packs import _client
     conn = d1conn.connect()
@@ -141,8 +151,10 @@ def run(*, submit: bool = False, cv: str | None = None, by: str = "GM2", say=pri
     from ..datastore import archived, gitmode          # git 模式的书账在书仓（12-31）：本机带着它的书仓才审
     wss = gitmode.audit_scope(wss, archived.git_books(conn), say)
     gaps = []
+    paused = paused_books()           # 只停交单，检查照做：缺账照样报出来（CV0 复核）
     for ws in wss:
         for m in missing(conn, src, ws):
+            m["paused"] = paused.get(ws) or paused.get(book_id_of(ws))
             v = promoted_by(src, ws, m)
             m["manager_version"] = v
             m["old_manager"] = (_ver(v) or (0, 0, 0)) < MIN_MANAGER
@@ -151,8 +163,12 @@ def run(*, submit: bool = False, cv: str | None = None, by: str = "GM2", say=pri
             say(f"缺：{ws}/{m['book']} main {m['label']}（{m['promoted_at']} 标，manager {v or '未记版本（<0.6.16）'}）"
                 + ("；⚠ 旧 manager 标的，钩子不在" if m["old_manager"] and v else ""))
     sub = []
-    if submit and gaps:
-        sub = submit_jobs(gaps, cv=cv, by=by, say=say)
+    todo = [g for g in gaps if not g.get("paused")]
+    for g in gaps:
+        if g.get("paused"):
+            say(f"不交单 {g['ws']}/{g['book']} main {g['label']}：这本书暂停提单（例外登记 uid_audit_skip：{g['paused']}）；缺账照报")
+    if submit and todo:
+        sub = submit_jobs(todo, cv=cv, by=by, say=say)
     say(f"字格身份账自检：{len(wss)} 部书，缺 {len(gaps)} 册" + (f"，交单 {len(sub)} 条" if submit else ""))
     return {"workspaces": wss, "missing": gaps, "submitted": sub}
 
@@ -286,7 +302,7 @@ def _inflight(S, conn, book_id: str, book: str, h: str) -> dict | None:
     return None
 
 
-def submit_jobs(gaps: list[dict], *, cv: str | None = None, by: str = "GM2", say=print,
+def submit_jobs(gaps: list[dict], *, cv: str | None = None, by: str = "GM", say=print,
                 resolve=None) -> list[dict]:
     """给缺账的册交 uidsync 单。``cv`` 不给就按册用产出 main 包的那版（``cv_for``），给了就一律用它。"""
     from ..jobs import spec as SP
@@ -302,7 +318,8 @@ def submit_jobs(gaps: list[dict], *, cv: str | None = None, by: str = "GM2", say
             spec = SP.normalize({"kind": "uidsync", "book": m["book"], "cv": cv or cv_for(m["label"], resolve=resolve,
                                                                         pinned=m.get("pinned_cv"), ws=m["ws"]),
                                  "base": m["label"],
-                                 "ws_glob": f"{bid}-*", "why": "字格身份账自检：main 包没入账"})
+                                 "ws_glob": f"{bid}-*",
+                                 "why": "字格身份账自检：main 包没入账（来源：执行方空闲时自动自检 guji uid audit --submit，非人工提交；失败单请告诉 GM）"})
             h = SP.spec_hash(spec)
             n_fail = _recent_failures(S, conn, bid, m["book"], h)
             if n_fail >= FAIL_COOLDOWN_N:
