@@ -2,7 +2,7 @@ name: d1-sync-book
 # 汉书「双写」（Sheldon 1-01）：汉书仍以 D1 为准，书仓是副本。本 workflow 只读 D1、只推书仓（不强推）：
 # 读一次 source_files，书仓里缺的／sha 变了的才拉，没变化不拉文件不提交。书仓有不是同步产生的提交就停下（退出码 2）。
 # 由云端定时任务每 30 分 workflow_dispatch 触发（同 collect-all，不用 GitHub schedule）。失败＝本 workflow 红，看板可见。
-# 用的都是已有密钥：GUJI_DATA_TOKEN_PROD（读 D1）、GH_FULL_ACCESS_TOKEN（克隆 cv、推书仓）；不新增密钥。
+# 用的都是已有密钥：GUJI_DATA_TOKEN_PROD（读 D1）、GH_FULL_ACCESS_TOKEN（克隆 cv）、PERSONAL_PROFILE_TOKEN（推 guji-workspace 书仓，Sheldon 1-01 定）；不新增密钥。
 on:
   workflow_dispatch:
     inputs:
@@ -47,7 +47,9 @@ jobs:
       - name: 装依赖
         run: pip install -e guji-manager -e open-guji-cv
       - name: 取书仓
-        run: git clone -q "https://x-access-token:${{ secrets.GH_FULL_ACCESS_TOKEN }}@github.com/${{ inputs.repo }}" book
+        run: git clone -q "https://x-access-token:${{ secrets.PERSONAL_PROFILE_TOKEN }}@github.com/${{ inputs.repo }}" book
+      - name: 探测推送权限（只握手不推）
+        run: cd book && git push --dry-run origin HEAD:main 2>&1 | sed "s/${{ secrets.PERSONAL_PROFILE_TOKEN }}/***/g" | tail -3
       - name: 同步
         env:
           GUJI_DATA_TOKEN_PROD: ${{ secrets.GUJI_DATA_TOKEN_PROD }}
