@@ -1,0 +1,1 @@
+- PATCH（CV2 2027-01-01，SCADA「夹注半格宽」）：`guji seg check` 的 JZN 参校字证实只看这一格左右两半，不再因为上下邻格对不上而照报（中缝切没切进字与邻格无关）。三史 66 册 83 列里 17 列是这种误报；真切坏的由 cv `row_segment.jiazhu_forced_settle` 修。

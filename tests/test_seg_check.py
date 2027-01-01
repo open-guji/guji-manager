@@ -299,7 +299,8 @@ def test_jz_geo_rows_narrow_pair_and_flat_cell(tmp_path):
 
 
 def test_jz_geo_rows_ref_confirmed_pair_is_hint_only(tmp_path):
-    """窄字挨宽字（十｜漢）：两半参校字都在字形前 3 名 → 不报 JZN、记进 ref_ok；一半对不上（缝切进字里）或邻格有反证 → 照报（三史 12-29）。"""
+    """窄字挨宽字（十｜漢）：两半参校字都在字形前 3 名 → 不报 JZN、记进 ref_ok；一半对不上（缝切进字里）→ 照报（三史 12-29）；
+    邻格对不上不算在这一格头上（2027-01-01）。"""
     import json
     from guji_manager import seg_check
     b = tmp_path / "06"
@@ -327,10 +328,10 @@ def test_jz_geo_rows_ref_confirmed_pair_is_hint_only(tmp_path):
                              for s in ("5a", "5b", "6a")]} for c in (1, 2, 3, 4)]}}))
     ok = []
     rows = seg_check.jz_geo_rows(["06"], None, tmp_path, ref_ok=ok)
-    assert [(r[2], r[3]) for r in rows] == [(2, "JZN"), (3, "JZN"), (4, "JZN")]
-    assert ok == [("06", 3, 1, "JZN", "5ab×0.54")]
+    assert [(r[2], r[3]) for r in rows] == [(2, "JZN"), (4, "JZN")]
+    assert ok == [("06", 3, 1, "JZN", "5ab×0.54"), ("06", 3, 3, "JZN", "5ab×0.54")]
     got = seg_check.aggregate("06", {"geo_ref_ok": ok}, set(), {}, set())
-    assert [(r["列"], r["处置"]) for r in got] == [("06:3:1", "格高·参校证实")]
+    assert [(r["列"], r["处置"]) for r in got] == [("06:3:1", "格高·参校证实"), ("06:3:3", "格高·参校证实")]
 
 
 def test_jz_geo_rows_flat_single_char_is_hint_only(tmp_path):
