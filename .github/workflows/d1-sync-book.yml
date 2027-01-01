@@ -49,7 +49,10 @@ jobs:
       - name: 取书仓
         run: git clone -q "https://x-access-token:${{ secrets.PERSONAL_PROFILE_TOKEN }}@github.com/${{ inputs.repo }}" book
       - name: 探测推送权限（只握手不推）
-        run: cd book && git push --dry-run origin HEAD:main 2>&1 | sed "s/${{ secrets.PERSONAL_PROFILE_TOKEN }}/***/g" | tail -3
+        run: |
+          cd book
+          [ -n "${{ secrets.PERSONAL_PROFILE_TOKEN }}" ] && echo "令牌已注入" || echo "::error::PERSONAL_PROFILE_TOKEN 在本仓读不到（未定义或没共享给本仓）"
+          git push --dry-run origin HEAD:main && echo "推送握手通过"
       - name: 同步
         env:
           GUJI_DATA_TOKEN_PROD: ${{ secrets.GUJI_DATA_TOKEN_PROD }}
