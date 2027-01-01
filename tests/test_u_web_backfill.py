@@ -160,3 +160,18 @@ def test_load_ledger_via_http_backend_read():
             return [d[0] for d in cur.description], [tuple(r) for r in cur.fetchall()]
     led = B.load_ledger(_HttpLike(), "w", V)
     assert len(led.lines) == 3
+
+
+def test_load_votes_reads_charfix_from_feedback_after_move():
+    """01-01 Worker v0.2.14：改字意见搬到 feedback（extra.key／extra.value），web_inbox 里没有了；旧行还在的同键不重复。"""
+    be = SqliteBackend()
+    be.db.execute(WEB_INBOX)
+    be.db.execute("CREATE TABLE feedback (id TEXT PRIMARY KEY, subtype TEXT, extra TEXT)")
+    val = json.dumps({"volume": "028", "a": "3:1:1", "from": "天", "to": "地"}, ensure_ascii=False)
+    be.db.execute("INSERT INTO web_inbox (kind, key, book, value, ts, seq) VALUES ('charfix','cf:b:028:old','b',?,1,1)", [val])
+    for i, (sub, key, vol) in enumerate([("fix:char", "cf:b:028:new", "028"), ("fix:span", "cs:b:028:sp", "028"),
+                                         ("fix:char", "cf:b:029:other", "029"), ("fix:char", "cf:b:028:old", "028"),
+                                         ("fix:char", "cf:z:028:book", "028")]):
+        be.db.execute("INSERT INTO feedback VALUES (?,?,?)", [f"f{i}", sub, json.dumps({"key": key, "value": {"volume": vol}})])
+    votes = B.load_votes(Conn(be), "b", "028")
+    assert sorted(v["key"] for v in votes) == ["cf:b:028:new", "cf:b:028:old", "cs:b:028:sp"]

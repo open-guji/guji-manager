@@ -30,7 +30,9 @@ def test_load_keys_by_book_and_ws_and_fails_open():
     assert A.load(sqlite3.connect(":memory:")) == {}          # 没有登记表：当没有归档书照跑
 
 
-def test_new_tickets_count_only_after_archive():
+def test_new_tickets_count_only_after_archive(monkeypatch):
+    from guji_manager.feedback import web_inbox as WI
+    monkeypatch.setattr(WI, "fetch", lambda kind, book="", **kw: ([], 0))      # 接口这里没有改字意见，只数表里的
     con = _db()
     con.executemany("INSERT INTO text_decision VALUES (?,?,?,?)", [
         ("w1", "reader", "2026-12-30T00:00:00Z", "2026-12-30T00:00:01Z"),   # 归档前的不算
@@ -131,3 +133,20 @@ def test_git_books_skipped_by_gates(tmp_path, monkeypatch):
     assert out.read_text().splitlines() == ["skip=true"]
     monkeypatch.setattr(L, "_GIT", {"g1"})
     assert L.gate("g1") and L.gate("g1") == A.GIT_SKIP_WHY
+
+
+def test_new_tickets_charfix_counted_from_api_after_d1_move(monkeypatch):
+    """01-01 Worker v0.2.14 把 web_inbox 的 charfix 搬走，表里空了，接口还读得到：数接口，与表里的取大的，不相加。"""
+    from guji_manager.feedback import web_inbox as WI
+    con = _db()
+    rec = A.load(con)["b1"]
+    t_after = 1798761600000 + 3_600_000      # 2026-12-31T01:00Z 之后
+    rows = [{"key": "cf:b1:1", "ts": t_after, "value": {}}, {"key": "cf:b1:2", "ts": t_after, "value": {}},
+            {"key": "cf:b1:3", "ts": 1, "value": {}},                                        # 归档前
+            {"key": "cf:b1:4", "ts": t_after, "value": {"deleted": True}}]                   # 墓碑不算
+    monkeypatch.setattr(WI, "fetch", lambda kind, book="", **kw: (rows, 0))
+    assert A.new_tickets(rec, con) == 2
+    con.executemany("INSERT INTO web_inbox VALUES (?,?,?)", [("charfix", "b1", "2026-12-31T03:00:00.000Z")] * 3)
+    assert A.new_tickets(rec, con) == 3            # 表里 3 行、接口 2 条：取大，不是 5
+    monkeypatch.setattr(WI, "fetch", lambda *a, **k: (_ for _ in ()).throw(SystemExit("down")))
+    assert A.new_tickets(rec, con) is None         # 接口读不到：数不出来（不当 0，免得误报票减少）

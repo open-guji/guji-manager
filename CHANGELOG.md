@@ -4,6 +4,28 @@
 
 ## [Unreleased]
 
+## [0.8.243] - 2027-01-01
+
+- PATCH（1-01，GM #2596，CV0 复审并发版）：交单预检与执行机准备段的语料钉检查认 git 模式的书（db_meta `git_ws:*`）。钉子账、书库清单、册 yaml 先读书仓；本机没有书仓检出时按单子的 `ws_repo` 浅取 config／books 来核；有书仓时书仓里没有就拦，不再凭 source_files 的旧登记放行。修 12-31 起晋书 12、宋书 15、三国志 05 交单与准备段被误拦「读不到 corpus-pack 清单」。
+
+## [0.8.242] - 2027-01-01
+
+> 发版说明：与 0.8.241 同内容。v0.8.241 的 tag 误打在旧提交（2b4d9bb0），作废，请用 v0.8.242。
+
+## [0.8.241] - 2027-01-01（tag 作废，见 0.8.242）
+
+> 发版说明：web_inbox 搬家后的读法修正＋字格身份账自检暂停名单；不改产物。
+
+- PATCH（01-01，GM）：网站收件箱 charfix／thread／fixstate 01-01 06:40Z 搬到 feedback／discuss_reply（Worker v0.2.14）后，直接 SQL 读 web_inbox 的三处读到 0：归档守卫 `archived.new_tickets` 改按接口数改字意见（读不到返回 None，不当 0）；`book_archive.keep_items` 改读 feedback（兼容 dict 型 extra）并留 `item~pi_…` 回帖；`u_web_backfill.load_votes` 补读 feedback 的 fix:char／span／entity。
+- PATCH（01-01，GM）：字格身份账自检（执行方空闲 `guji uid audit --submit`）：例外登记 EX-128（机制 `uid_audit_skip`）里的书只查不提单（缺账照报），现含汉书、三国志、后汉书；提交人默认改 GM，备注写明来源。
+- PATCH（01-01，GM／CV0 试改）：`GUJI_UID_RENUMBER_RETIRED=1` 时，入账遇到账要复活书文 u_retired 里的作废号，改给这些格发新号（缺省仍拒写）。汉书 31、32、35 册用。
+
+## [0.8.240] - 2027-01-01
+
+> 发版说明：只加性能分段计时，不改产物与执行机行为。
+
+- PATCH（CV0 01-01）：性能分段钩子：定字里人裁绑定拆开计时（book_bindings、读事件、逐页签名、compute_page、stale_human_marks），不改产物。
+
 ## [0.8.239] - 2027-01-01
 
 - PATCH（1-01）：git 模式的 `db web-sync` 同步范围加上 `feedback/notes/`（ai_notes，待审页 AI 摘要块读它），与待审条目文件一起推到 D1。

@@ -610,6 +610,18 @@ def cmd_db(args) -> None:
             _print({"dry_run": True, "would_register": ws_id})
             return
         _write_lock_guard(ws_dir, "ops", args.dry_run)
+        # 登记前核：书仓 HEAD 里要有中心库 source_files 登记的每个文件且 sha 一致；登记后 D1 旧行就可能被清，少了就找不回（汉书 01-01）
+        from .datastore.d1conn import connect as _connect
+        _c = _connect(_branch())
+        _rows = []
+        for _t in ("source_files", "corpus_files", "anchor_patches_meta"):       # 都是按路径＋sha256 登记的整文件表
+            _rows += [(r[0], r[1], _t if _t != "source_files" else (r[2] if len(r) > 2 else _t)) for r in _c.execute(
+                f"SELECT src_path, sha256{', tbl' if _t == 'source_files' else ''} FROM {_t} WHERE ws = ?", (ws_id,)).fetchall()]
+        _ref = gitmode.remote_ref(ws_dir)
+        _bad = gitmode.check_repo_vs_d1(ws_dir, _rows, _ref) if _ref else ["书仓没有远端分支（先 git push 上去再登记）"]
+        if _bad and not _waive.on("gitreg_check_ok"):
+            raise SystemExit("✗ 书仓远端和中心库登记对不上，不登记 git_ws（登记后 D1 旧行可能被清，补不回来）：\n  " + "\n  ".join(_bad)
+                             + "\n先把缺的文件提交并推到远端（检查 .gitignore），再重跑；确需越过：--waive gitreg_check_ok=<理由> --ticket <号>")
         b = HttpBackend(branch=_branch())
         b.batch([("INSERT OR REPLACE INTO db_meta (key, value) VALUES (?, ?)", [f"git_ws:{ws_id}", "1"])], None)
         _print({"registered": ws_id, "key": f"git_ws:{ws_id}"})
