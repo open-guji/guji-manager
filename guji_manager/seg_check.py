@@ -1048,6 +1048,44 @@ def jz_geo_rows(books: list[str], pages: set[int] | None, prod: Path, unchecked=
     return rows
 
 
+#: CTALL 的「窄切候选对上参校字」：候选首位就是参校字、相似度 ≥ 前值；候选块高在本格格高的 中值 倍以上（不到的是把两字并格切掉了一个字，
+#: 漢書 52:172:1「人出」）；候选块高与格高都 < 末值 × 本列字块中位
+TALL_VARIANT = (0.96, 0.75, 1.6)
+
+
+def _tall_variant_ok(prod: Path, book: str, page: int, col: int, slot: int, med: float) -> bool:
+    """字块过高只是默认字块越过下面的格线、多吃了邻字的头（常｜員、幸｜雍），格线没错：同一格另有沿墨缝收窄的候选，
+    首位就是参校字。认字、定字用的是对得上的那个候选，不算切错。"""
+    import json
+    cov_min, h_min, tall = TALL_VARIANT
+    name = f"p{page:04d}.json"
+
+    def col_of(step: str, key: str, items: str) -> list[dict]:
+        cols = json.loads((Path(prod) / book / step / name).read_text(encoding="utf-8"))[key]["columns"]
+        return [h for c in cols if c["col"] == col for h in c.get(items) or [] if h.get("slot") == slot]
+    try:
+        cells = col_of("row_segment", "cells", "cells")
+        shr = col_of("cell_shrink", "char_index", "chars")
+        gm = col_of("glyph_match", "glyph_match", "chars")
+        al = json.loads((Path(prod) / book / "align_ref" / name).read_text(encoding="utf-8"))["align_ref"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+    if len(cells) != 1 or len(shr) != 1 or len(gm) != 1 or med <= 0:
+        return False
+    ref = next((r.get("ref_char") for r in al.get("coord") or [] if r["id"] == gm[0]["id"]), None)
+    h_cell = cells[0]["y1"] - cells[0]["y0"]
+    if not ref or h_cell >= tall * med:
+        return False
+    box = {v["cand_idx"]: v["bbox_col"] for v in shr[0].get("cand_variants") or [] if v.get("bbox_col")}
+    for v in gm[0].get("cand_variants") or []:
+        top = (v.get("candidates") or [None])[0]
+        if top and top[0] == ref and top[1] >= cov_min and v["cand_idx"] in box:
+            h = box[v["cand_idx"]][3] - box[v["cand_idx"]][1]
+            if h_min * h_cell <= h < tall * med:
+                return True
+    return False
+
+
 def char_tall_rows(books: list[str], pages: set[int] | None, prod: Path, ref_ok: list | None = None) -> list[tuple]:
     """premain 的 TALL（字块高 ≥ 本列字块中位 × `seg_premain.TALL_RATIO`）并进 seg check：行 (册, 页, 列, 'tall', 说明)。
     cv 的 `cell_size` 只看 row_segment 的格高（≥ 1.7×），格框本身没并、字块并了两字（脉经 2 册 69:5「發熱」「小堅」，格高只有 1.5×）就漏；
@@ -1055,7 +1093,8 @@ def char_tall_rows(books: list[str], pages: set[int] | None, prod: Path, ref_ok:
 
     给了 ``ref_ok`` 就按参校字豁免（12-29，三史 SCADA 字块格高离群，与 cv 的 block_tall 同一判据 `seg_screen.ref_ok_cell`）：参校字落在
     该格字形匹配前 3 名、上下邻格无反证，是高字挨着扁字（萬｜一、準｜七），不是并格，不报、记进 ``ref_ok``。三史 103 册 343 格里 150 格
-    证实，看图 36 格 35 格没切错（剩 1 格在末格框线列，由 tail_frame 报）；没证实的多是真并格（太守、欲出），照报。premain 的闸不豁免。"""
+    证实，看图 36 格 35 格没切错（剩 1 格在末格框线列，由 tail_frame 报）；没证实的多是真并格（太守、欲出），照报。
+    默认字块吃进邻字的头、但同格的窄切候选对得上参校字的也不报（`_tall_variant_ok`，2027-01-01）。premain 的闸不豁免。"""
     import re
 
     from . import seg_premain
@@ -1071,7 +1110,9 @@ def char_tall_rows(books: list[str], pages: set[int] | None, prod: Path, ref_ok:
                 pg = int(r[1])
                 if pg not in conf:
                     conf[pg] = _ref_conf(prod, b, pg)
-                if conf[pg] and ref_ok_cell(conf[pg], int(r[2]), int(m.group(1)), ""):
+                mm = re.search(r"中位 (\d+)", str(r[4]))
+                if conf[pg] and (ref_ok_cell(conf[pg], int(r[2]), int(m.group(1)), "")
+                                 or mm and _tall_variant_ok(prod, b, pg, int(r[2]), int(m.group(1)), float(mm.group(1)))):
                     ref_ok.append((b, pg, int(r[2]), "CTALL", str(r[4]).replace(" 高", "高", 1)))
                     continue
             rows.append((r[0], r[1], r[2], "tall", r[4]))

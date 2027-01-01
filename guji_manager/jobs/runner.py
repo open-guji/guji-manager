@@ -940,7 +940,13 @@ class Job:
             argv += ["--pipeline", sp["pipeline"]]
         t0 = time.time()
         try:
-            r = subprocess.run(argv, capture_output=True, text=True, env=self.env(), cwd=str(self.dir), timeout=BASE_CHECK_TIMEOUT_S)
+            env = self.env()
+            # 单子上的 book_overrides（glyph_pin 等）要和准备时的改值一起给预检：正式跑 --override 会并上它们（_run_pipeline），
+            # 预检只带准备时的改值，少了 glyph_pin 就不用钉版字形库快照，borrow_fingerprint 现算得不同，凡改了这类键又铺底包的单子都被误拦（#33254）
+            _ov = {**(getattr(self, "prep_override", None) or {}), **(sp.get("book_overrides") or {})}
+            if _ov:
+                env["GUJI_BOOK_OVERRIDE"] = json.dumps(_ov, ensure_ascii=False)
+            r = subprocess.run(argv, capture_output=True, text=True, env=env, cwd=str(self.dir), timeout=BASE_CHECK_TIMEOUT_S)
         except (OSError, subprocess.TimeoutExpired) as e:
             self.ev(f"底包预检没跑成（{type(e).__name__}），照常跑", level="warn")
             return
