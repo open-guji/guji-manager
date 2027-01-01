@@ -88,6 +88,9 @@ class GlyphHooks:
 def data_dir(ws_dir: Path) -> Path:
     m = central_marker(Path(ws_dir))
     if not m:
+        from .gitmode import is_git_mode
+        if is_git_mode(ws_dir):        # 书仓为真源：数据就在工作区根（旧布局），没有中心库标记
+            return Path(ws_dir)
         raise SystemExit(f"{ws_dir} 还没迁到中心库（没有 {CENTRAL_MARKER}）：先 guji db migrate -w {ws_dir}")
     return central_data_dir(str(m["ws"]), str(m.get("branch") or "main"))
 

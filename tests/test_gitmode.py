@@ -199,3 +199,9 @@ def test_collect_gate_git_skip_only_without_token(monkeypatch):
     assert C.git_why("g1") == A.GIT_SKIP_WHY
     monkeypatch.setenv(G.TOKEN_ENV, "x")
     assert C.git_why("g1") == ""
+
+
+def test_workcopy_data_dir_git_mode_is_repo_root(tmp_path):
+    from guji_manager.datastore import workcopy
+    (tmp_path / "workspace.yaml").write_text("id: x1\nstorage: git\n", encoding="utf-8")
+    assert workcopy.data_dir(tmp_path) == tmp_path
