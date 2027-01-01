@@ -179,3 +179,31 @@ def test_migrate_skips_decisions_cache(tmp_path):
     out = gitmode.migrate_from_data_dir(ws, d)
     assert out["files"] == 1 and not (ws / "feedback/decisions").exists()
     assert "feedback/decisions/" in (ws / ".gitignore").read_text()
+
+
+def test_check_repo_vs_d1_catches_gitignored_files(tmp_path):
+    """登记 git_ws 前核书仓 HEAD：被 .gitignore 挡掉的文件（工作树里有、HEAD 里没有）算缺；sha 不同算不同（汉书 01-01）。"""
+    import hashlib
+    import subprocess
+    repo = tmp_path / "r"
+    (repo / "feedback" / "uid").mkdir(parents=True)
+    (repo / "books").mkdir()
+    (repo / "feedback" / "uid" / "01.jsonl").write_bytes(b"x\n")
+    (repo / "books" / "01.yaml").write_bytes(b"id: '01'\n")
+    (repo / ".gitignore").write_text("feedback/\n")               # 挡掉 feedback/
+    g = lambda *a: subprocess.run(["git", "-C", str(repo), "-c", "user.email=t@t", "-c", "user.name=t", *a], check=True, capture_output=True)  # noqa: E731
+    g("init", "-q")
+    g("add", "-A")
+    g("commit", "-qm", "x")
+    sh = lambda b: hashlib.sha256(b).hexdigest()  # noqa: E731
+    rows = [("feedback/uid/01.jsonl", sh(b"x\n"), "uid_ledger"), ("books/01.yaml", sh(b"id: '01'\n"), "books"),
+            ("workspace.yaml", "z", "workspaces"), ("feedback/decisions/a.jsonl", "z", "files")]
+    out = gitmode.check_repo_vs_d1(repo, rows)
+    assert len(out) == 1 and "feedback/uid/01.jsonl" in out[0] and "HEAD 里没有" in out[0]      # 被忽略挡掉的算缺；workspaces、decisions 不算
+    rows[1] = ("books/01.yaml", "bad", "books")
+    out = gitmode.check_repo_vs_d1(repo, rows)
+    assert any("books/01.yaml" in x and "sha 不同" in x for x in out)
+    g("add", "-f", "feedback/uid/01.jsonl")
+    g("commit", "-qm", "y")
+    rows[1] = ("books/01.yaml", sh(b"id: '01'\n"), "books")
+    assert gitmode.check_repo_vs_d1(repo, rows) == []

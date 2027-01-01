@@ -191,6 +191,37 @@ def migrate_from_data_dir(ws_dir: Path, data_dir: Path, *, exclude: tuple[str, .
     return {"mode": "git", "files": n, "bytes": size}
 
 
+#: 登记 git_ws 前不必和 source_files 对的前缀（同 to-git 的 exclude：不进 git 的本机缓存）；tbl=workspaces 的 workspace.yaml 书仓自己有
+REGISTER_SKIP = ("feedback/lists/proofing/", "feedback/decisions/")
+
+
+def check_repo_vs_d1(ws_dir: Path, rows) -> list[str]:
+    """书仓**已提交**的文件（HEAD，不看工作树——被 .gitignore 挡住的文件工作树里有、HEAD 里没有）和中心库 ``source_files`` 登记逐个比。
+    ``rows``：[(src_path, sha256, tbl)]。返回问题清单（空＝放行）。汉书 01-01 热切换只进了 19 个文件、约 430 个被忽略挡掉，D1 旧行随后没了（事故）。"""
+    import hashlib
+    ws_dir = Path(ws_dir)
+    r = _git(ws_dir, "ls-tree", "-r", "--name-only", "HEAD", check=False)
+    if r.returncode != 0:
+        return [f"书仓没有提交（HEAD 读不到）：{(r.stderr or r.stdout).strip()[:200]}"]
+    have = set(r.stdout.split("\n"))
+    missing, differ = [], []
+    for path, sha, tbl in rows:
+        if tbl == "workspaces" or any(path.startswith(x) for x in REGISTER_SKIP):
+            continue
+        if path not in have:
+            missing.append(path)
+            continue
+        b = subprocess.run(["git", "-C", str(ws_dir), "show", f"HEAD:{path}"], capture_output=True)
+        if b.returncode != 0 or hashlib.sha256(b.stdout).hexdigest() != sha:
+            differ.append(path)
+    out = []
+    if missing:
+        out.append(f"中心库登记了而书仓 HEAD 里没有的 {len(missing)} 个（多半被 .gitignore 挡了）：{'、'.join(missing[:5])}{' …' if len(missing) > 5 else ''}")
+    if differ:
+        out.append(f"书仓 HEAD 里和中心库登记的 sha 不同的 {len(differ)} 个：{'、'.join(differ[:5])}{' …' if len(differ) > 5 else ''}")
+    return out
+
+
 # ---- git 模式下的读口：身份账（uid_ledger）、整文件登记（source_files）读书仓文件，不连 D1 ----
 _ID_RE = re.compile(r"^id:\s*['\"]?([A-Za-z0-9._-]+)", re.M)
 _LOCAL_TABLES = {"uid_ledger", "source_files"}

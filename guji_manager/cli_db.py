@@ -584,6 +584,14 @@ def cmd_db(args) -> None:
             _print({"dry_run": True, "would_register": ws_id})
             return
         _write_lock_guard(ws_dir, "ops", args.dry_run)
+        # 登记前核：书仓 HEAD 里要有中心库 source_files 登记的每个文件且 sha 一致；登记后 D1 旧行就可能被清，少了就找不回（汉书 01-01）
+        from .datastore.d1conn import connect as _connect
+        _rows = [tuple(r) for r in _connect(_branch()).execute(
+            "SELECT src_path, sha256, tbl FROM source_files WHERE ws = ?", (ws_id,)).fetchall()]
+        _bad = gitmode.check_repo_vs_d1(ws_dir, _rows)
+        if _bad and not _waive.on("gitreg_check_ok"):
+            raise SystemExit("✗ 书仓和中心库登记对不上，不登记 git_ws（登记后 D1 旧行可能被清，补不回来）：\n  " + "\n  ".join(_bad)
+                             + "\n先把缺的文件提交进书仓（检查 .gitignore），再重跑；确需越过：--waive gitreg_check_ok=<理由> --ticket <号>")
         b = HttpBackend(branch=_branch())
         b.batch([("INSERT OR REPLACE INTO db_meta (key, value) VALUES (?, ?)", [f"git_ws:{ws_id}", "1"])], None)
         _print({"registered": ws_id, "key": f"git_ws:{ws_id}"})
