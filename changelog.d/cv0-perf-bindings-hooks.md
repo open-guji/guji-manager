@@ -1,0 +1,1 @@
+- 性能分段钩子：定字里人裁绑定拆开计时（book_bindings、读事件、逐页签名、compute_page、stale_human_marks），不改产物（CV0 01-01）
