@@ -129,17 +129,14 @@ def pinned_cv(conn, ws: str, book: str) -> str | None:
     return str(v) if v else None
 
 
-#: 自检暂时不碰的书（书 ID）。01-01 汉书 23 张 uidsync 单（#33201–#33227）全部必败（blocked_retire／旧账框平移／作废号复活），
-#: 「让 GM2b–2d 真正起作用」线在修汉书 22 册的账，这期间自检不再提单，免得反复交必败单、或和那条线同时写账；
-#: 修完后删这一项（或用环境变量 GUJI_UID_AUDIT_SKIP 覆盖：逗号分隔的书 ID，设成空串＝不跳过任何书）。
-SKIP_BOOKS_DEFAULT = ("988g89tszv",)
-
-
-def skip_books() -> set[str]:
-    raw = os.environ.get("GUJI_UID_AUDIT_SKIP")
-    if raw is None:
-        return set(SKIP_BOOKS_DEFAULT)
-    return {x.strip() for x in raw.split(",") if x.strip()}
+def paused_books() -> dict[str, str]:
+    """例外登记（tools/dianjiao/ai_hold/账校准登记表.tsv，机制 uid_audit_skip、状态 暂停）里暂不自检的书 → 原因。
+    ws 列写书 ID 或工作区名；读不出登记表就当没有（自检照跑，最多多交几张会失败的单）。"""
+    try:
+        from .. import account_registry
+        return account_registry.holds("uid_audit_skip")
+    except Exception:  # noqa: BLE001
+        return {}
 
 
 def run(*, submit: bool = False, cv: str | None = None, by: str = "GM", say=print) -> dict:
@@ -154,10 +151,10 @@ def run(*, submit: bool = False, cv: str | None = None, by: str = "GM", say=prin
     from ..datastore import archived, gitmode          # git 模式的书账在书仓（12-31）：本机带着它的书仓才审
     wss = gitmode.audit_scope(wss, archived.git_books(conn), say)
     gaps = []
-    skip = skip_books()
+    paused = paused_books()
     for ws in wss:
-        if book_id_of(ws) in skip:
-            say(f"跳过 {ws}：这本书暂不自检（audit.SKIP_BOOKS_DEFAULT／GUJI_UID_AUDIT_SKIP），等负责的线修完放开")
+        if ws in paused or book_id_of(ws) in paused:
+            say(f"跳过 {ws}：这本书暂不自检（例外登记 uid_audit_skip：{paused.get(ws) or paused.get(book_id_of(ws))}）")
             continue
         for m in missing(conn, src, ws):
             v = promoted_by(src, ws, m)

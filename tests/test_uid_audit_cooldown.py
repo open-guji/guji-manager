@@ -83,10 +83,13 @@ def test_need_human_same_base_blocks_for_30_days_but_other_base_only_12h():
     assert audit._need_human_failures(_S([r("L1", 24 * 40)]), None, "bid", "5", base="L1") == 0
 
 
-def test_skip_books_default_and_env_override(monkeypatch):
-    monkeypatch.delenv("GUJI_UID_AUDIT_SKIP", raising=False)
-    assert audit.skip_books() == {"988g89tszv"}                       # 汉书：修完 22 册账之前自检不提单
-    monkeypatch.setenv("GUJI_UID_AUDIT_SKIP", "")
-    assert audit.skip_books() == set()                                # 设成空串＝放开
-    monkeypatch.setenv("GUJI_UID_AUDIT_SKIP", "a1, b2")
-    assert audit.skip_books() == {"a1", "b2"}
+def test_uid_audit_paused_by_exception_registry():
+    """汉书账修完之前自检不提单：例外登记 EX-128（机制 uid_audit_skip）；别的书照跑；读不出登记表当没有。"""
+    p = audit.paused_books()
+    assert "988g89tszv" in p and "988g44mdch" not in p
+
+
+def test_paused_books_unreadable_registry_means_none(monkeypatch):
+    from guji_manager import account_registry
+    monkeypatch.setattr(account_registry, "holds", lambda *a, **k: (_ for _ in ()).throw(OSError("x")))
+    assert audit.paused_books() == {}
