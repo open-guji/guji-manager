@@ -297,6 +297,20 @@ def _check_kind(kind) -> None:
                                     "等执行方自更新后 guji job retry")
 
 
+
+def _ws_id_of(ws) -> str:
+    """工作区号：中心库模式读 ``.central.json`` 的 ``ws``；git 模式书仓没有这个标记，读 ``workspace.yaml`` 的 ``id``
+    （旧写法只认标记，git 书的人裁核对全部「问不到」而被放过，2027-01-01）。都读不到抛 OSError／ValueError／KeyError。"""
+    ws = Path(ws)
+    f = ws / ".central.json"
+    if f.is_file():
+        return str(json.loads(f.read_text(encoding="utf-8"))["ws"])
+    from ..datastore.gitmode import is_git_mode
+    if is_git_mode(ws):
+        from ..datastore.pull import workspace_id
+        return str(workspace_id(ws))
+    raise FileNotFoundError(f)
+
 class Job:
     """跑一条单。`db` 是主线程的库连接（`store.DB`，断线自动重连）；心跳另开一条连接在后台线程里。"""
 
@@ -1075,7 +1089,7 @@ class Job:
         """中心库里本工作区 events 表有没有行（只取 1 行；按本单环境的分支）：1／0，问不到 None。
         db pull 会把有行的工作区落成 ``feedback/events/``；本机目录缺而库里有＝没拉全（12-17 EXE2）。"""
         try:
-            ws_id = json.loads((Path(self.ws or ".") / ".central.json").read_text(encoding="utf-8"))["ws"]
+            ws_id = _ws_id_of(self.ws or ".")
         except (OSError, ValueError, KeyError, TypeError):
             return None
         try:
@@ -1315,7 +1329,7 @@ class Job:
     def _central_human_decisions(self, book: str) -> int | None:
         """中心库决定表里这一册 level=human 的行数（只问有没有：取 1 行，有就报 1）；问不到回 None。"""
         try:
-            ws_id = json.loads((Path(self.ws or ".") / ".central.json").read_text(encoding="utf-8"))["ws"]
+            ws_id = _ws_id_of(self.ws or ".")
             from ..decisions_client import DecisionsClient
             e = self.env()
             rows, _nxt, _more = DecisionsClient(branch=e.get("GUJI_DATA_BRANCH") or "main",
@@ -1383,7 +1397,7 @@ class Job:
     def _central_human_all(self, book: str) -> int | None:
         """中心库决定表这一册 level=human 的全部行数（翻页数；人裁一册通常几百到几千行）；问不到回 None。"""
         try:
-            ws_id = json.loads((Path(self.ws or ".") / ".central.json").read_text(encoding="utf-8"))["ws"]
+            ws_id = _ws_id_of(self.ws or ".")
             from ..decisions_client import DecisionsClient
             e = self.env()
             dc = DecisionsClient(branch=e.get("GUJI_DATA_BRANCH") or "main", token=e.get("GUJI_DATA_TOKEN"))
@@ -1428,7 +1442,7 @@ class Job:
             return
         self.ev(f"本机决定文件里人裁 {n} 条，中心库 {central} 条：少了，整刷一次再看", level="warn")
         try:
-            ws_id = json.loads((Path(self.ws) / ".central.json").read_text(encoding="utf-8"))["ws"]
+            ws_id = _ws_id_of(self.ws)
             self.guji("decision", "pull", str(ws_id), "--full", outcome="failed")
         except (StageError, OSError, ValueError, KeyError) as e:
             self.ev(f"整刷决定失败：{e}", level="warn")
@@ -3422,7 +3436,7 @@ def _uid_leftover_only(ws: Path, data: Path, dirty: list[str]) -> bool:
         return False
     try:
         from ..char_track import _http_query as Q
-        wsid = json.loads((Path(ws) / ".central.json").read_text(encoding="utf-8"))["ws"]
+        wsid = _ws_id_of(ws)
         for rel in dirty:
             rows = []
             for ln in (Path(data) / rel).read_bytes().splitlines():

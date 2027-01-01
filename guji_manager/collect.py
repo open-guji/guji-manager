@@ -2258,6 +2258,11 @@ def _collect_book(a, ws: Path, book: str) -> dict:
     from .online_lists import book_text_dir
     text_id, ch = a.text_id, chapter_of(book)
     os.environ["GUJI_WORKSPACE"] = str(ws)        # 本进程里取包、读事件、核格框也认这个工作区
+    try:                                          # git 书：本机决定缓存要带齐中心库人裁，否则读者票会盖人裁（2027-01-01 康熙 03）
+        from . import decisions_guard as _dg
+        _dg.check(Path(ws), book, branch=os.environ.get("GUJI_DATA_BRANCH") or "main")
+    except _dg.DecisionsStale as _e:
+        return {"status": "blocked", "why": str(_e)}
     env = {**os.environ, "PYTHONIOENCODING": "utf-8"}
     env.setdefault("GUJI_ACTOR", "collect")
     print(f"\n== {book}（{text_id}/{ch}）")
