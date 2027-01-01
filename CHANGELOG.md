@@ -4,6 +4,12 @@
 
 ## [Unreleased]
 
+## [0.8.246] - 测试中
+
+- git 模式（书仓为真源）的书收单（#2598）：Actions 里配了 `GUJI_WORKSPACE_TOKEN`（收单步骤引用现有个人令牌）时，collect-all 克隆 `guji-workspace/<workspaces.dir>` 书仓当工作区收单，不再整本跳过；只发一个认证头；缓存目录冲突（旧 D1 目录、撤回中心库的书仓目录）先清，有没推的改动（只看数据范围）就报错不删。land-web 仍整本跳过。
+- 停收（#2602）：汉书整本（COLLECT_EXCLUDE、LAND_WEB_SKIP_VOLS）、三国志 01 02 03 05 06 07 08 09 10 11 13 14、后汉书 01 03（新包账未入；登记表 sgz-／hhs-collect-hold-0101，到期 01-15）；汉书解除＝剩下的册入完账、CV0 通知后撤。
+- 候选册全被登记停收时收单游标不越过它们的票（#2607，CV0）。
+
 ## [0.8.245] - 测试中
 
 - `guji uid adopt-book-text --skip-refused-pages`：只有「作废号又被 book-text 使用」的拒绝时，那些页整页不写、逐格列出，其余页照常补登（汉书 07、09 第 2 页，01-01）。缺省不变，有一条拒绝就整批不写。

@@ -390,3 +390,58 @@ def audit_scope(wss: list[str], git_wss: set[str], say=print) -> list[str]:
     if mine and mine in git_wss and mine not in out:
         out.append(mine)
     return sorted(out)
+
+
+# ---- Actions 里带书仓跑（GUJI_WORKSPACE_TOKEN；01-01） ----
+WS_ORG = "guji-workspace"
+TOKEN_ENV = "GUJI_WORKSPACE_TOKEN"     # 对 guji-workspace 组织书仓有 contents:write；放 open-guji/guji-manager 的 Actions Secrets
+
+
+def actions_ready() -> bool:
+    """Actions 里配了书仓令牌＝git 模式的书不再整本跳过，而是克隆书仓带着跑。"""
+    return bool(os.environ.get(TOKEN_ENV))
+
+
+def clone_or_pull(ws_dir: Path | str, repo: str, *, org: str = WS_ORG) -> Path:
+    """把 ``org/repo`` 克隆（或拉最新）到 ``ws_dir``；令牌只走环境变量，不写进 ``.git/config``。返回 ``ws_dir``。"""
+    import base64
+    tok = os.environ.get(TOKEN_ENV)
+    if not tok:
+        raise GitModeError(f"没有 {TOKEN_ENV}，克隆不了书仓")
+    ws_dir = Path(ws_dir)
+    hdr = "AUTHORIZATION: basic " + base64.b64encode(f"x-access-token:{tok}".encode()).decode()
+    # 收单步环境里已有一个 github.com 的 extraheader（book-text 用）：同键再追加会发两个 Authorization 头，GitHub 回 400。
+    # 先传空值清掉，再传自己的，请求里只剩这一个。
+    cfg = ["-c", "http.https://github.com/.extraheader=", "-c", f"http.https://github.com/.extraheader={hdr}"]
+    url = f"https://github.com/{org}/{repo}.git"
+    if (ws_dir / ".git").exists():
+        bad = unsaved(ws_dir)
+        if bad:
+            raise GitModeError(f"书仓缓存里有没推上去的改动，不覆盖：{bad}")
+        subprocess.run(["git", "-C", str(ws_dir), *cfg, "fetch", "-q", "origin"], check=True, capture_output=True, timeout=900)
+        subprocess.run(["git", "-C", str(ws_dir), "reset", "-q", "--hard", "origin/HEAD"], check=True, capture_output=True, timeout=300)
+    else:
+        ws_dir.parent.mkdir(parents=True, exist_ok=True)
+        r = subprocess.run(["git", *cfg, "clone", "-q", url, str(ws_dir)], capture_output=True, text=True, timeout=1800)
+        if r.returncode:
+            raise GitModeError("克隆书仓失败：" + (r.stderr or "")[-300:].replace(tok, "***"))
+    # 推送也要令牌：只给这个仓的本地配置一个 pushurl 之外的办法——用环境变量 GIT_CONFIG_* 由调用方带（见 collect-all.yml）
+    return ws_dir
+
+
+def unsaved(ws_dir: Path | str) -> str:
+    """书仓工作区里还没推上去的东西（未提交改动、未推提交）；干净返回空串。读不出来也当有（宁可报错别删）。"""
+    ws_dir = Path(ws_dir)
+    scope = _scope_args(ws_dir)      # 只看数据范围：收单自己写的 reports/ 等不算「没推的改动」
+    dirty = []
+    if scope:
+        st = _git(ws_dir, "status", "--porcelain", "--", *scope, check=False)
+        if st.returncode:
+            return "git status 失败"
+        dirty = [l for l in st.stdout.splitlines() if l.strip()]
+    if dirty:
+        return f"未提交 {len(dirty)} 处（如 {dirty[0][:60]}）"
+    ahead = _git(ws_dir, "rev-list", "--count", "@{u}..HEAD", check=False)
+    if ahead.returncode == 0 and ahead.stdout.strip() not in ("", "0"):
+        return f"有 {ahead.stdout.strip()} 个提交没推上去"
+    return ""

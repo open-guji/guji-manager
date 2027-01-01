@@ -181,6 +181,30 @@ def test_migrate_skips_decisions_cache(tmp_path):
     assert "feedback/decisions/" in (ws / ".gitignore").read_text()
 
 
+def test_actions_ready_follows_token(monkeypatch):
+    from guji_manager.datastore import gitmode as G
+    monkeypatch.delenv(G.TOKEN_ENV, raising=False)
+    assert not G.actions_ready()
+    monkeypatch.setenv(G.TOKEN_ENV, "x")
+    assert G.actions_ready()
+
+
+def test_collect_gate_git_skip_only_without_token(monkeypatch):
+    import sys
+    sys.path.insert(0, str(__import__("pathlib").Path(__file__).resolve().parents[1] / "scripts"))
+    import collect_gate as C
+    from guji_manager.datastore import archived as A, gitmode as G
+    monkeypatch.setattr(A, "git_books", lambda conn=None: {"g1"})
+    monkeypatch.delenv(G.TOKEN_ENV, raising=False)
+    assert C.git_why("g1") == A.GIT_SKIP_WHY
+    monkeypatch.setenv(G.TOKEN_ENV, "x")
+    assert C.git_why("g1") == ""
+
+
+def test_workcopy_data_dir_git_mode_is_repo_root(tmp_path):
+    from guji_manager.datastore import workcopy
+    (tmp_path / "workspace.yaml").write_text("id: x1\nstorage: git\n", encoding="utf-8")
+    assert workcopy.data_dir(tmp_path) == tmp_path
 def test_git_mode_marker_and_data_dir(tmp_path, monkeypatch):
     """git 模式书仓没有 .central.json：共享层（配置组等）照样要按书名拉，标记取 workspace.yaml 的 id、数据目录就是书仓。"""
     from guji_manager.datastore import workcopy as wc
@@ -265,3 +289,17 @@ def test_register_check_uses_remote_branch_not_local_head(tmp_path):
     assert ref and gitmode.check_repo_vs_d1(repo, rows, ref)               # 远端没有 b.txt
     g(repo, "push", "-q", "origin", "HEAD:main")
     assert gitmode.check_repo_vs_d1(repo, rows, gitmode.remote_ref(repo)) == []
+
+
+def test_unsaved_reports_dirty_and_unpushed(tmp_path):
+    import subprocess
+    from guji_manager.datastore import gitmode as G
+    r = tmp_path / "r"
+    subprocess.run(["git", "init", "-q", str(r)], check=True)
+    assert G.unsaved(r) == ""            # 空仓干净
+    (r / "reports").mkdir()
+    (r / "reports" / "x.txt").write_text("x")
+    assert G.unsaved(r) == ""            # reports/ 不在数据范围，不算脏
+    (r / "books").mkdir()
+    (r / "books" / "a.txt").write_text("x")
+    assert "未提交" in G.unsaved(r)
