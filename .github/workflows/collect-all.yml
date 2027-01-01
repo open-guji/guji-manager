@@ -169,6 +169,7 @@ jobs:
         id: gate
         env:
           GUJI_DATA_TOKEN_PROD: ${{ secrets.GUJI_DATA_TOKEN_PROD }}
+          GUJI_WORKSPACE_TOKEN: ${{ secrets.GH_FULL_ACCESS_TOKEN }}   # 闸只看它在不在：有就不跳 git 书（克隆在收单步骤）
           GUJI_CV_ROOT: ${{ github.workspace }}/open-guji-cv
           BYPASS: ${{ (inputs.full || inputs.only != '' || inputs.collect_dry || inputs.dry_run) && '1' || '' }}
         run: |
