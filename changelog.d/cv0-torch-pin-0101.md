@@ -1,0 +1,1 @@
+- 执行机 torch 统一 2.15.0（CV0 01-01）：runner 缺 torch 时补装钉 `torch==2.15.0`（`GUJI_JOBS_TORCH_PIN` 可改），family extra 上限 <2.16；每次尝试开头记一条事件「管线依赖 torch=… transformers=…」（data.ml_versions），事后能查哪次跑在哪个版本上。起因：执行机混装 2.15／2.16，整库嵌入末位不同、torch 不进指纹；旧 cv（<0.12.17）在 2.16 上读不了 SIKU 官方 .bin。已装的机器不自动重装，由 Ops／EXE 逐台降。

@@ -2000,6 +2000,14 @@ class Job:
         # 本进程载入的版本（不是磁盘检出的）：准备段打的 guji-manager <提交号> 是磁盘的，两者可能不同（#18377）
         self.log.write(f"[runner] 执行方进程 guji-manager {mver}\n")
         self.log.flush()
+        # 每次尝试记下管线 venv 的 torch／transformers 版本（CV0 01-01：执行机混装 torch 2.15／2.16，嵌入末位不同、不进指纹，
+        # 机器表只记当前版本，事后查不出哪次跑在哪个版本上）。只记不拦，查不到不影响跑单。
+        try:
+            deps = _ml_versions()
+            if deps:
+                self.ev(f"管线依赖 {deps}", data={"ml_versions": deps})
+        except Exception:  # noqa: BLE001
+            pass
         try:
             _check_kind(sp.get("kind"))
             self.step("prep", self.prep)
@@ -4004,6 +4012,19 @@ _ML_PKGS = ("torch", "transformers", "anthropic", "zstandard", "onnxruntime", "s
 # scikit-learn 钉版本：影子模型（HistGradientBoosting 等）是 1.9.1 训练的，装 1.10.0 会 ShadowModelError 整册 char_decide 全败
 # （12-10 SGW #23625 在 cc-B-33 176/176 页败）。自检发现版本不符就重装钉版本；GUJI_JOBS_SKLEARN_PIN 可改，设成空串＝不钉。
 SKLEARN_PIN = os.environ.get("GUJI_JOBS_SKLEARN_PIN", "1.9.1")
+TORCH_PIN = os.environ.get("GUJI_JOBS_TORCH_PIN", "2.15.0")   # 缺 torch 时补装的版本（01-01 执行机统一 2.15.0+cpu）
+
+
+def _ml_versions() -> str:
+    """管线 venv 里 torch／transformers 的版本，如「torch=2.15.0+cpu transformers=5.27.1」；查不到回空串。
+    读包元数据、不 import torch（同 `_ml_probe_src`）。"""
+    py = str(VENV / "bin" / "python")
+    src = ("from importlib import metadata as m\n"
+           "for p in ('torch','transformers'):\n"
+           "    try: print(f'{p}={m.version(p)}')\n"
+           "    except Exception: print(f'{p}=-')\n")
+    rc, out = _run_bounded([py, "-c", src], 30)
+    return " ".join(out.split()) if rc == 0 else ""
 _ML_IMPORT = {"scikit-learn": "sklearn"}      # 包名（pip／元数据）与 import 名不同的：find_spec 要用 import 名，版本才用包名（0.8.0 用 find_spec("scikit-learn") 永远判缺，每轮重装）
 _ml_ok_at = 0.0
 _ml_caps = ""                                 # 上次自检通过时的能力串，如「ml:torch2.5.1,tf4.46.3,ort1.20.1,enc:bb25260d」；没跑过／跳过为空
@@ -4176,7 +4197,7 @@ def _ml_env_gate(say=print) -> str | None:
                 return fail(f"管线环境缺 {' '.join(miss)}，且找不到 uv、装 uv 也失败：{out}")
         say(f"管线环境缺 {' '.join(miss)}，补装中（最长 {ML_INSTALL_TIMEOUT_S} 秒）…")
         idx = ["--extra-index-url", "https://download.pytorch.org/whl/cpu", "--index-strategy", "unsafe-best-match"] if "torch" in miss else []
-        spec = {"transformers": "transformers>=4.40,<5.28", "anthropic": "anthropic>=2.3", "torch": "torch>=2.0,<2.17",   # 上限同 cv/manager pyproject（12-22 CV0：torch 2.16 读不了官方旧 .bin）；只在缺时才装，已装的不因上限重装
+        spec = {"transformers": "transformers>=4.40,<5.28", "anthropic": "anthropic>=2.3", "torch": f"torch=={TORCH_PIN}",   # 钉 2.15.0（CV0 01-01：执行机统一一个版本，2.16 嵌入末位不同、旧 cv 读不了 SIKU 旧 .bin）；只在缺时才装，已装的不因此重装
                 "zstandard": "zstandard>=0.22", "onnxruntime": "onnxruntime>=1.17",
                 "scikit-learn": f"scikit-learn=={SKLEARN_PIN}" if SKLEARN_PIN else "scikit-learn"}
         rc, out = _run_bounded([uv, "pip", "install", "-q", "--no-progress", "--python", py, *idx, *[spec[m] for m in miss]],
