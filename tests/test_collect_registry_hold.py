@@ -16,8 +16,9 @@ def test_registry_unreadable_holds_every_vol():
 
 
 def test_real_registry_holds_mai_jing_and_sanguozhi_vols():
-    """用现行登记表：脉经 1–6、三国志 02/06/07/11 被挡，三国志 03 不被登记挡。"""
+    """用现行登记表：脉经 1–6、三国志 01–03/05–11/13/14（01-01 加：新包账未入）被挡，三国志 04／12 不被登记挡。"""
     got = registry_held_vols("99k3i35yww", ["1", "2", "3", "4", "5", "6", "7"])
     assert set(got) == {"1", "2", "3", "4", "5", "6"}
-    got = registry_held_vols("988g44mdch", ["02", "03", "06", "07", "11"])
-    assert set(got) == {"02", "06", "07", "11"}
+    got = registry_held_vols("988g44mdch", ["01", "02", "03", "04", "05", "06", "07", "08", "09", "10", "11", "12", "13", "14"])
+    assert set(got) == {"01", "02", "03", "05", "06", "07", "08", "09", "10", "11", "13", "14"}
+    assert set(registry_held_vols("988g25ri0x", ["01", "02", "03"])) == {"01", "03"}
