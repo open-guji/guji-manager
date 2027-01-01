@@ -303,3 +303,20 @@ def test_unsaved_reports_dirty_and_unpushed(tmp_path):
     (r / "books").mkdir()
     (r / "books" / "a.txt").write_text("x")
     assert "未提交" in G.unsaved(r)
+
+
+def test_check_push_access_ok_and_denied(tmp_path):
+    a, _ = _clone_pair(tmp_path)
+    gitmode.check_push_access(a)                       # 能推：不抛、不改远端
+    _run("git", "remote", "set-url", "origin", str(tmp_path / "nope.git"), cwd=a)
+    with pytest.raises(gitmode.GitModeError, match="没有推送权限"):
+        gitmode.check_push_access(a)
+
+
+def test_ws_id_of_reads_marker_then_workspace_yaml(tmp_path):
+    a, _ = _clone_pair(tmp_path)
+    assert gitmode.ws_id_of(a) == "t1"                 # git 模式：workspace.yaml 的 id
+    (a / ".central.json").write_text('{"ws": "zz"}', encoding="utf-8")
+    assert gitmode.ws_id_of(a) == "zz"                 # 中心库模式：标记优先
+    with pytest.raises(FileNotFoundError):
+        gitmode.ws_id_of(tmp_path / "plain")

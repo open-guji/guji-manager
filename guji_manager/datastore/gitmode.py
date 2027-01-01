@@ -441,6 +441,39 @@ def clone_or_pull(ws_dir: Path | str, repo: str, *, org: str = WS_ORG) -> Path:
     return ws_dir
 
 
+def ws_id_of(ws_dir: Path | str) -> str:
+    """工作区号：中心库模式读 ``.central.json`` 的 ``ws``；git 模式书仓没有标记，读 ``workspace.yaml`` 的 ``id``。
+    都读不到抛 OSError／ValueError／KeyError（调用方按「认不出」处理，不放行）。"""
+    import json
+    ws_dir = Path(ws_dir)
+    f = ws_dir / ".central.json"
+    if f.is_file():
+        return str(json.loads(f.read_text(encoding="utf-8"))["ws"])
+    if is_git_mode(ws_dir):
+        from .pull import workspace_id
+        return str(workspace_id(ws_dir))
+    raise FileNotFoundError(f)
+
+
+def check_push_access(ws_dir: Path | str) -> None:
+    """收单开收前先核：令牌对这个书仓有没有**推送**权限（克隆只要读权限，推送被拒要等收完才发现，01-01 康熙 403）。
+    ``git push --dry-run`` 会走 receive-pack 握手，没写权限时同样回 403；不改远端。没权限抛 GitModeError。"""
+    import base64
+    tok = os.environ.get(TOKEN_ENV)
+    ws_dir = Path(ws_dir)
+    cfg: list[str] = []
+    if tok:
+        hdr = "AUTHORIZATION: basic " + base64.b64encode(f"x-access-token:{tok}".encode()).decode()
+        cfg = ["-c", "http.https://github.com/.extraheader=", "-c", f"http.https://github.com/.extraheader={hdr}"]
+    r = subprocess.run(["git", "-C", str(ws_dir), *cfg, "push", "--dry-run", "-q", "origin", "HEAD"],
+                       capture_output=True, text=True, timeout=300)
+    if r.returncode:
+        msg = ((r.stderr or r.stdout) or "").strip()[-300:]
+        if tok:
+            msg = msg.replace(tok, "***")
+        raise GitModeError(f"书仓没有推送权限（收完推不上去，不开收）：{msg}")
+
+
 def unsaved(ws_dir: Path | str) -> str:
     """书仓工作区里还没推上去的东西（未提交改动、未推提交）；干净返回空串。读不出来也当有（宁可报错别删）。"""
     ws_dir = Path(ws_dir)

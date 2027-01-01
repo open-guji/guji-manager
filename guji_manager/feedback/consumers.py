@@ -1475,11 +1475,12 @@ def _held_by_stop(e) -> str | None:
     import os as _os
     try:
         root = _os.environ.get("GUJI_WORKSPACE") or "."
-        ws = _json.load(open(Path(root) / ".central.json", encoding="utf-8")).get("ws")
+        from ..datastore.gitmode import ws_id_of           # 中心库模式读 .central.json，git 模式书仓读 workspace.yaml 的 id
+        ws = ws_id_of(root)
     except Exception as ex:  # noqa: BLE001
-        return f"{_HELD_UNKNOWN}读不到工作区的 .central.json（{type(ex).__name__}），判不了停落名单"
+        return f"{_HELD_UNKNOWN}读不到工作区号（.central.json／workspace.yaml：{type(ex).__name__}），判不了停落名单"
     if not ws:
-        return f"{_HELD_UNKNOWN}.central.json 里没有 ws，判不了停落名单"
+        return f"{_HELD_UNKNOWN}工作区号为空，判不了停落名单"
     try:
         from .. import land_stop
         from ..account_registry import batch_holds

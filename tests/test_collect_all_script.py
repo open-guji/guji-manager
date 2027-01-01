@@ -114,3 +114,19 @@ def test_recompute_skips_command_missing(monkeypatch, tmp_path):
     monkeypatch.setattr(m, "sh", boom)
     skip, notes = m.recompute_skips("w", tmp_path, {})
     assert skip == [] and "读不到" in notes[0]
+
+
+def test_sync_failed_reads_latest_run_json(tmp_path):
+    """推库（db sync／书仓 git push）失败在结果 json 里记成 blocked＋why；job 必须能据此标红（01-01 康熙 403 报成功）。"""
+    import json
+    m = _mod()
+    runs = tmp_path / "reports" / "_collect" / "runs"
+    runs.mkdir(parents=True)
+    assert m.sync_failed(tmp_path) is False
+    (runs / "20270101T010101.json").write_text(json.dumps({"03": {"status": "synced"}}), encoding="utf-8")
+    assert m.sync_failed(tmp_path) is False
+    (runs / "20270101T020202.json").write_text(json.dumps({"04": {"status": "blocked", "why": "guji db sync 四次都失败，原命令再跑｜✗ 推送重试 4 次仍失败：403"}}), encoding="utf-8")
+    assert m.sync_failed(tmp_path) is True
+    (runs / "20270101T020202" ).mkdir()
+    (runs / "20270101T020202" / "04.result.json").write_text("{}", encoding="utf-8")
+    assert m.sync_failed(tmp_path) is True
