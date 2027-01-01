@@ -1,0 +1,1 @@
+- PATCH（12-31，GM）：`guji pipeline seg hardgate <册> --from-audit <seg audit 输出目录> --pack X` 直接记检测函数口径证据：整册扫 tail_overrun／unboxed／straddle／cellq，P0 列进 --allow 或修掉重扫才过，不用手抄数字。

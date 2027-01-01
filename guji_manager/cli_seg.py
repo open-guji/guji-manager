@@ -173,13 +173,15 @@ def add_parser(sub) -> None:
     hg.add_argument("--by", default="", help="（--record／--record-detectors）谁复核的")
     hg.add_argument("--record-detectors", action="store_true",
                     help="记检测函数口径证据（用户 12-18：不随机抽，用检测函数筛可疑列；要工作区 seg-hardgate/cq/<册>.tsv 的 cut-gate 全册扫描）")
+    hg.add_argument("--from-audit", default="", metavar="DIR",
+                    help="从 seg audit 输出目录记检测函数口径证据（整册、带 cellq）：P0 要么列进 --allow 要么修掉重扫；配 --pack")
     hg.add_argument("--cq-scanned", type=int, default=0, help="（--record-detectors）cut-gate 扫描的格数")
     hg.add_argument("--cq-min", type=float, default=0.3, help="（--record-detectors）cut-gate 扫描下限（缺省 0.3，要 ≤0.5）")
     hg.add_argument("--cq-hits", type=int, default=None, help="（--record-detectors）cut-gate≥0.5 的格数")
     hg.add_argument("--detector", action="append", default=[], metavar="名=扫了的列数或all/命中/已处置",
                     help="（--record-detectors）其余检测函数，可重复，如 tail_overrun=1800/68/68；扫了的数写 0＝没扫（不过）")
     hg.add_argument("--open-hits", type=int, default=0, help="（--record-detectors）命中而未处置的列数（要 0）")
-    hg.add_argument("--look-note", default="", help="（--record-detectors）命中列的看图结论")
+    hg.add_argument("--look-note", default="", help="（--record-detectors／--from-audit）命中列的看图结论")
     hg.add_argument("-w", "--workspace", default="", help="工作区（缺省 GUJI_WORKSPACE）")
 
     gt = ss.add_parser("gate", help="标 main 前的切分不回退闸：比新旧两份 seg check，回退或新页级错退出 3，出切分未定清单")
@@ -239,7 +241,14 @@ def _cmd_hardgate(args) -> None:
     ws = _use_ws(args)
     if not ws:
         raise SystemExit("❌ 要工作区：-w 或 GUJI_WORKSPACE")
-    if args.record_detectors:
+    if args.from_audit:
+        if not args.pack:
+            raise SystemExit("❌ --from-audit 要配 --pack <扫的是哪个包>")
+        ev = hg.record_from_audit(ws, args.book, args.from_audit, pack=args.pack, allow=seg_premain.load_allow(args.allow or None),
+                                  look_note=args.look_note, by=args.by)
+        if ev["open_cols"]:
+            print(f"未处置的 P0 列 {len(ev['open_cols'])}：" + "、".join(ev["open_cols"][:20]))
+    elif args.record_detectors:
         dets = []
         for x in args.detector:
             name, _, v = x.partition("=")
@@ -500,6 +509,7 @@ def _cmd_audit(args) -> None:
     pages = seg_check.parse_pages(args.pages) if args.pages else None
     res = SA.audit(args.books, root, ws, images=images, scanners=scanners, pages=pages, allow=seg_premain.load_allow(args.allow or None),
                    cv_root=args.cv_root or None, workdir=out, cq_pages=args.pages)
+    res["pages_filter"] = args.pages
     empty = [v for v in args.books if all(c["status"] == "skipped" for c in res["coverage"][v].values())]
     if empty:
         print(f"❌ seg audit：{'、'.join(empty)} 的扫描器全部没扫成（读错包根 {root}、册名对不上或包没取下来）——不能算通过", file=sys.stderr)

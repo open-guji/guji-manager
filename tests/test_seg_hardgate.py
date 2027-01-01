@@ -122,3 +122,45 @@ def test_record_detectors_roundtrip_and_check(tmp_path):
     import pytest as _p
     with _p.raises(SystemExit):
         H.enforce("char_card", "09", ws)
+
+
+def _audit(tmp_path, p0=(), pages_filter="", cq_status="ran", tail_why=""):
+    d = tmp_path / "au"
+    d.mkdir(exist_ok=True)
+    cov = {k: {"status": "ran", "pages": 3, "of": 3} for k in H.AUDIT_REQUIRED}
+    cov["cellq"]["status"] = cq_status
+    if tail_why:
+        cov["tail_overrun"]["why"] = tail_why
+    (d / "summary.json").write_text(json.dumps({"vols": ["9"], "coverage": {"9": cov}, "totals": {"9": 100},
+                                                "cq": {"9": {"ge05": 2}}, "pages_filter": pages_filter}), encoding="utf-8")
+    (d / "hits.tsv").write_text("册\t页\t列\t格\t扫描器\t分档\t分\t说明\n" + "".join(
+        f"9\t{p}\t{c}\t1\t{s}\tP0\t1.0\tx\n" for p, c, s in p0), encoding="utf-8")
+    (d / "cellq-9.tsv").write_text("page\tcol\tslot\tsub\tP-SEG\tP-MISS\n", encoding="utf-8")
+    return d
+
+
+def test_from_audit_zero_p0_passes(tmp_path):
+    H.record_from_audit(tmp_path, "9", _audit(tmp_path), pack="p")
+    ok, lines = H.check(tmp_path, "9")
+    assert ok, lines
+
+
+def test_from_audit_open_p0_blocks_until_allowed(tmp_path):
+    au = _audit(tmp_path, p0=[(2, 3, "unboxed")])
+    ev = H.record_from_audit(tmp_path, "9", au, pack="p")
+    assert ev["open_cols"] == ["9:2:3"] and not H.check(tmp_path, "9")[0]
+    H.record_from_audit(tmp_path, "9", au, pack="p", allow={("9", "2", "3")})
+    assert any("look_note" in x for x in H.check(tmp_path, "9")[1])          # 放行过命中要写看了什么
+    H.record_from_audit(tmp_path, "9", au, pack="p", allow={("9", "2", "3")}, look_note="p2 col3 看图：污渍")
+    assert H.check(tmp_path, "9")[0]
+
+
+@pytest.mark.parametrize("kw", [{"cq_status": "skipped"}, {"tail_why": "2 页缺原图"}])
+def test_from_audit_partial_scan_blocks(tmp_path, kw):
+    H.record_from_audit(tmp_path, "9", _audit(tmp_path, **kw), pack="p")
+    assert not H.check(tmp_path, "9")[0]
+
+
+def test_from_audit_rejects_page_subset(tmp_path):
+    with pytest.raises(SystemExit, match="整册"):
+        H.record_from_audit(tmp_path, "9", _audit(tmp_path, pages_filter="1-2"), pack="p")
