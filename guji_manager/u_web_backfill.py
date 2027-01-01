@@ -238,6 +238,25 @@ def load_votes(conn, site_book: str, site_vol: str) -> list[dict]:
             f"AND json_valid(value) AND json_extract(value, '$.{field}') = %s ORDER BY key",
             [kind, site_book, site_vol]).fetchall()
         out += [{"kind": k, "key": key, "value": val} for k, key, val in rows]
+    # 01-01 Worker v0.2.14：改字意见（charfix）搬出 web_inbox，存 feedback（subtype fix:char|span|entity；原键 extra.key，原条 extra.value）。
+    # 表里旧行已删，这里补读新表；同键以 web_inbox 的为准（搬迁前两处是同一条）。
+    have = {o["key"] for o in out}
+    try:
+        rows = conn.execute(
+            "SELECT json_extract(extra, '$.key'), json_extract(extra, '$.value') FROM feedback "
+            "WHERE subtype IN ('fix:char', 'fix:span', 'fix:entity') AND json_valid(extra) "
+            "AND json_extract(extra, '$.key') LIKE %s ORDER BY 1", [f"c_:{site_book}:%"]).fetchall()
+    except Exception:  # noqa: BLE001 —— 没有 feedback 表（旧库、测试库）就只用 web_inbox
+        rows = []
+    for key, val in rows:
+        if key in have or not val:
+            continue
+        try:
+            v = json.loads(val) if isinstance(val, str) else val
+        except ValueError:
+            continue
+        if isinstance(v, dict) and str(v.get("volume")) == str(site_vol):
+            out.append({"kind": "charfix", "key": key, "value": val if isinstance(val, str) else json.dumps(val, ensure_ascii=False)})
     return out
 
 

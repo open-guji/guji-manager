@@ -109,3 +109,35 @@ def test_borrowers_of_reads_glyph_lib_borrow():
     assert sorted(x["ws"] for x in got) == ["988g3f0wsu", "988g6pbuo3", "98y4ks162q"]
     assert {x["ws"]: x["scope"] for x in got} == {"988g3f0wsu": "all", "98y4ks162q": "human", "988g6pbuo3": "human+auto"}
     assert ba.borrowers_of(con, "nobody") == []
+
+
+def test_keep_items_reads_feedback_after_web_inbox_move():
+    """01-01 Worker v0.2.14：tv 表态搬到 feedback（原键在 extra.key）；web_inbox 里没有了，含 item~pi_ 的条目照样要留。"""
+    con = _db()
+    con.execute("DELETE FROM web_inbox WHERE kind = 'thread'")
+    con.execute("CREATE TABLE feedback (id TEXT PRIMARY KEY, subtype TEXT, extra TEXT)")
+    con.executemany("INSERT INTO feedback VALUES (?,?,?)", [
+        ("f1", "fix:target", '{"key": "tv:b:53:item~pi_1426faff3c18:KPMPK8HK", "value": {}}'),
+        ("f2", "fix:char", '{"key": "cf:b:01:1.5.3:30:5:1:abc", "value": {}}'),            # 不是条目票
+        ("f3", "bug", '{"key": "tv:b:53:item~pi_ffffffffffff:x"}')])                        # 不是 fix:*
+    assert ba.keep_items(con, "w1", ["b"]) == {"pi_1426faff3c18"}
+
+
+def test_keep_items_real_connection_shapes(monkeypatch):
+    """真库连接把 feedback.extra 读回 dict（CV0 复核）；tm 回帖的 discuss_reply.ref_id 是 item~pi_…，也要留。"""
+    con = _db()
+    con.execute("DELETE FROM web_inbox WHERE kind = 'thread'")
+    con.execute("CREATE TABLE feedback (id TEXT PRIMARY KEY, subtype TEXT, extra TEXT)")
+    con.execute("INSERT INTO feedback VALUES ('f1','fix:target','{\"key\": \"tv:b:53:item~pi_1426faff3c18:K\"}')")
+    con.execute("CREATE TABLE IF NOT EXISTS discuss_reply (book TEXT, ref_kind TEXT, ref_id TEXT)")
+    con.executemany("INSERT INTO discuss_reply VALUES ('b','span',?)", [("item~pi_aaaaaaaaaaaa",), ("char~1:2:3~~",), ("pi_bbbbbbbbbbbb",)])
+    real_q = ba._q
+
+    def q_dict(c, sql, args=()):
+        rows = real_q(c, sql, args)
+        if "FROM feedback" in sql:
+            import json
+            return [(json.loads(r[0]),) for r in rows]      # 模拟真连接：JSON 列读回 dict
+        return rows
+    monkeypatch.setattr(ba, "_q", q_dict)
+    assert ba.keep_items(con, "w1", ["b"]) == {"pi_1426faff3c18", "pi_aaaaaaaaaaaa", "pi_bbbbbbbbbbbb"}

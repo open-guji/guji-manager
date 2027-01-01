@@ -239,7 +239,18 @@ def keep_items(conn, ws: str, books: list[str] | None = None) -> set[str]:
             m = re.search(r"item~(pi_[0-9a-f]{12})", k)
             if m:
                 keep.add(m.group(1))
+    if "feedback" in have:      # 01-01 Worker v0.2.14：tv 表态等搬到 feedback（原键在 extra.key，原样整条在 extra.value），含 item~pi_ 的键在 extra 文本里
+        for (ex,) in _q(conn, "SELECT extra FROM feedback WHERE subtype LIKE 'fix:%' AND extra LIKE '%item~pi\\_%' ESCAPE '\\'"):
+            if ex is not None and not isinstance(ex, str):      # 真库连接把 JSON 列读回 dict／list（sqlite 测试库读回 str）
+                import json
+                ex = json.dumps(ex, ensure_ascii=False)
+            for m in re.finditer(r"item~(pi_[0-9a-f]{12})", ex or ""):
+                keep.add(m.group(1))
     if "discuss_reply" in have:
+        # tm 回帖搬家后 ref_id 写成 item~pi_…（也有老的裸 pi_…）：都留
+        for (rid,) in _q(conn, f"SELECT DISTINCT ref_id FROM discuss_reply WHERE book IN ({ph}) AND ref_id LIKE '%item~pi\\_%' ESCAPE '\\'", bs):
+            for m in re.finditer(r"item~(pi_[0-9a-f]{12})", rid or ""):
+                keep.add(m.group(1))
         keep |= {r[0] for r in _q(conn, f"SELECT DISTINCT ref_id FROM discuss_reply WHERE book IN ({ph}) AND ref_id LIKE 'pi\\_%' ESCAPE '\\'", bs)}
     return keep
 
