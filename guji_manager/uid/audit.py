@@ -151,12 +151,10 @@ def run(*, submit: bool = False, cv: str | None = None, by: str = "GM", say=prin
     from ..datastore import archived, gitmode          # git 模式的书账在书仓（12-31）：本机带着它的书仓才审
     wss = gitmode.audit_scope(wss, archived.git_books(conn), say)
     gaps = []
-    paused = paused_books()
+    paused = paused_books()           # 只停交单，检查照做：缺账照样报出来（CV0 复核）
     for ws in wss:
-        if ws in paused or book_id_of(ws) in paused:
-            say(f"跳过 {ws}：这本书暂不自检（例外登记 uid_audit_skip：{paused.get(ws) or paused.get(book_id_of(ws))}）")
-            continue
         for m in missing(conn, src, ws):
+            m["paused"] = paused.get(ws) or paused.get(book_id_of(ws))
             v = promoted_by(src, ws, m)
             m["manager_version"] = v
             m["old_manager"] = (_ver(v) or (0, 0, 0)) < MIN_MANAGER
@@ -165,8 +163,12 @@ def run(*, submit: bool = False, cv: str | None = None, by: str = "GM", say=prin
             say(f"缺：{ws}/{m['book']} main {m['label']}（{m['promoted_at']} 标，manager {v or '未记版本（<0.6.16）'}）"
                 + ("；⚠ 旧 manager 标的，钩子不在" if m["old_manager"] and v else ""))
     sub = []
-    if submit and gaps:
-        sub = submit_jobs(gaps, cv=cv, by=by, say=say)
+    todo = [g for g in gaps if not g.get("paused")]
+    for g in gaps:
+        if g.get("paused"):
+            say(f"不交单 {g['ws']}/{g['book']} main {g['label']}：这本书暂停提单（例外登记 uid_audit_skip：{g['paused']}）；缺账照报")
+    if submit and todo:
+        sub = submit_jobs(todo, cv=cv, by=by, say=say)
     say(f"字格身份账自检：{len(wss)} 部书，缺 {len(gaps)} 册" + (f"，交单 {len(sub)} 条" if submit else ""))
     return {"workspaces": wss, "missing": gaps, "submitted": sub}
 

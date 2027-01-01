@@ -93,3 +93,35 @@ def test_paused_books_unreadable_registry_means_none(monkeypatch):
     from guji_manager import account_registry
     monkeypatch.setattr(account_registry, "holds", lambda *a, **k: (_ for _ in ()).throw(OSError("x")))
     assert audit.paused_books() == {}
+
+
+def test_run_reports_paused_book_gaps_but_does_not_submit(monkeypatch):
+    """汉书暂停提单，但缺账照样报出来（CV0 复核：只跳过交单，不跳过检查）。"""
+    from guji_manager.datastore import archived, d1conn, gitmode, packs
+
+    class _Cur:
+        def execute(self, *a, **k):
+            return None
+
+        def fetchall(self):
+            return [("988g89tszv-x",), ("988g44mdch-x",)]
+
+    class _Conn:
+        def cursor(self):
+            return _Cur()
+    monkeypatch.setattr(d1conn, "connect", lambda *a, **k: _Conn())
+    monkeypatch.setattr(packs, "_client", lambda: None)
+    monkeypatch.setattr(archived, "git_books", lambda c: set())
+    monkeypatch.setattr(gitmode, "audit_scope", lambda wss, gb, say: wss)
+    monkeypatch.setattr(audit, "book_id_of", lambda ws: ws.split("-")[0])
+    monkeypatch.setattr(audit, "paused_books", lambda: {"988g89tszv": "测试"})
+    monkeypatch.setattr(audit, "missing", lambda conn, src, ws: [{"ws": ws, "book": "1", "label": "L", "promoted_at": "t"}])
+    monkeypatch.setattr(audit, "promoted_by", lambda *a: "0.8.0")
+    monkeypatch.setattr(audit, "pinned_cv", lambda *a: None)
+    sent = []
+    monkeypatch.setattr(audit, "submit_jobs", lambda gaps, **k: sent.extend(gaps) or [])
+    out = []
+    r = audit.run(submit=True, say=out.append)
+    assert len(r["missing"]) == 2                                    # 两本都报缺
+    assert [g["ws"] for g in sent] == ["988g44mdch-x"]               # 只给没暂停的交单
+    assert any("不交单" in x and "988g89tszv-x" in x for x in out)
