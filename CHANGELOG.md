@@ -4,6 +4,10 @@
 
 ## [Unreleased]
 
+## [0.8.236] - 2027-01-01
+
+- PATCH（1-01）：git 模式补缺口：①`uid audit`／`uid archive-ready` 跨书审计读到 git 书的书仓账本（gitmode.audit_scope）；②land-web 对 git 书把骨架目录指向本机书仓，`db pull/push/sync --only` 走 git，单字决定仍走中心库 text_decision（本机 decisions/ 缓存加进 .gitignore，不进 git）；③`db push --only` 在 git 模式只提交点名路径。
+
 ## [0.8.235] - 2027-01-01
 
 - PATCH（1-01）：git 模式的书（db_meta `git_ws:*`）：定时收单票号闸和 land-web 循环跳过（Actions 里没有它们的书仓）；新增 `archived.git_books()`。

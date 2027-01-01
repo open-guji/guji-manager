@@ -93,12 +93,15 @@ def pull(ws_dir: Path) -> dict:
     return {"mode": "git", "pulled": before != after, "head": after[:10]}
 
 
-def push(ws_dir: Path, *, dry_run: bool = False, message: str | None = None, retries: int = 4) -> dict:
+def push(ws_dir: Path, *, dry_run: bool = False, message: str | None = None, retries: int = 4, only: list[str] | None = None) -> dict:
     ws_dir = Path(ws_dir)
     big = _oversize(ws_dir)
     if big:
         raise GitModeError("单文件超过 90MB，GitHub 推不上去，请按册拆成分片：" + "；".join(f"{p}（{n >> 20}MB）" for p, n in big[:5]))
     scope = _scope_args(ws_dir)
+    if only:            # --only：只提交点名的路径（须在数据范围内）
+        ok = [p for p in only if any(p.rstrip("/").startswith(x) or x.startswith(p.rstrip("/") + "/") for x in (d.rstrip("/") for d in DATA_SCOPE))]
+        scope = [p.rstrip("/") for p in ok if (ws_dir / p.rstrip("/")).exists()]
     if not scope:
         return {"mode": "git", "committed": False, "note": "没有数据目录"}
     dirty = _git(ws_dir, "status", "--porcelain", "--", *scope).stdout.splitlines()
@@ -142,7 +145,7 @@ def _sha(p: Path) -> str:
     return h.hexdigest()
 
 
-def migrate_from_data_dir(ws_dir: Path, data_dir: Path, *, exclude: tuple[str, ...] = ("feedback/lists/proofing/",)) -> dict:
+def migrate_from_data_dir(ws_dir: Path, data_dir: Path, *, exclude: tuple[str, ...] = ("feedback/lists/proofing/", "feedback/decisions/")) -> dict:
     """把已拉好的数据目录（D1 模式的本机副本）搬进工作区仓、逐文件核对字节，再在 workspace.yaml 写 ``storage: git``。
 
     调用方先 ``db pull`` 拉全（含 --exclude 同一组前缀）；这里只搬、核对、改 yaml、不提交不推送。"""
@@ -173,6 +176,9 @@ def migrate_from_data_dir(ws_dir: Path, data_dir: Path, *, exclude: tuple[str, .
     gi = ws_dir / ".gitignore"
     if gi.is_file():  # 旧书仓忽略整个 output/，字形库账本在 output/glyph_store/，要让它进 git
         t = gi.read_text(encoding="utf-8")
+        if not re.search(r"^feedback/decisions/\s*$", t, re.M):   # 单字决定在 D1 text_decision，本机 decisions/ 只是拉下来的缓存和待推的出口，不进 git
+            t = t.rstrip("\n") + "\n# 单字决定的本机缓存（真源在中心库 text_decision，db pull 拉、db push 推）\nfeedback/decisions/\n"
+            gi.write_text(t, encoding="utf-8")
         if re.search(r"^output/\s*$", t, re.M):
             t = re.sub(r"^output/\s*$", "output/*\n!output/glyph_store/", t, flags=re.M)
             gi.write_text(t, encoding="utf-8")
@@ -316,3 +322,28 @@ def web_sync(ws_dir: Path, *, runner, only: list[str] | None = None, dry_run: bo
     if not dry_run:
         _git(ws_dir, "update-ref", f"refs/guji/{_SYNCED_REF}", "HEAD")
     return {"mode": "git", "web_sync": res, "files": len(files)}
+
+
+def local_repo(ws: str) -> Path | None:
+    """本机当前工作区（GUJI_WORKSPACE）是这个工作区号的 git 模式书仓就返回它的路径。"""
+    rw = _repo_and_ws()
+    return rw[0] if rw and rw[1] == ws else None
+
+
+def local_ws() -> str | None:
+    """本机当前工作区（GUJI_WORKSPACE）是 git 模式的书就返回它的工作区号，否则 None。"""
+    rw = _repo_and_ws()
+    return rw[1] if rw else None
+
+
+def audit_scope(wss: list[str], git_wss: set[str], say=print) -> list[str]:
+    """跨书审计要过哪些书：D1 里有账的书，去掉 git 模式的（账在各自书仓，Actions 里读不到）；
+    本机正好带着某本 git 书的书仓（GUJI_WORKSPACE）就把它加进来，读口会改读书仓文件。"""
+    mine = local_ws()
+    skipped = sorted(w for w in git_wss if w != mine)
+    if skipped:
+        say(f"[审计] git 模式的书账在书仓，这里不审：{' '.join(skipped)}")
+    out = [w for w in wss if w not in git_wss or w == mine]
+    if mine and mine in git_wss and mine not in out:
+        out.append(mine)
+    return sorted(out)

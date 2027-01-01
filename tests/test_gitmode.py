@@ -135,3 +135,47 @@ def test_changed_web_files(tmp_path):
     assert gitmode._changed_web_files(a) == []
     (a / "feedback/lists/pending/b/001.items.jsonl").write_text("{}\n{}\n")
     assert gitmode._changed_web_files(a) == ["feedback/lists/pending/b/001.items.jsonl"]
+
+
+def test_audit_scope(tmp_path, monkeypatch):
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    (ws / "workspace.yaml").write_text("id: g1\nstorage: git\n")
+    seen = []
+    monkeypatch.delenv("GUJI_WORKSPACE", raising=False)
+    assert gitmode.audit_scope(["a", "g1", "g2"], {"g1", "g2"}, seen.append) == ["a"]
+    assert "g1" in seen[0] and "g2" in seen[0]
+    monkeypatch.setenv("GUJI_WORKSPACE", str(ws))
+    assert gitmode.audit_scope(["a", "g1", "g2"], {"g1", "g2"}, seen.append) == ["a", "g1"]
+    assert gitmode.audit_scope(["a"], {"g1"}, seen.append) == ["a", "g1"]   # 本书 D1 里已没有账行也要审
+
+
+def test_push_only_and_decisions_ignored(tmp_path):
+    a, _ = _clone_pair(tmp_path)
+    (a / "feedback/events").mkdir(parents=True)
+    (a / "feedback/events/x.jsonl").write_text("{}\n")
+    (a / "books").mkdir()
+    (a / "books/01.yaml").write_text("x: 1\n")
+    r = gitmode.push(a, only=["feedback/events/x.jsonl"])
+    assert r["pushed"]
+    assert "books/01.yaml" in _git_status(a)
+    assert "x.jsonl" not in _git_status(a)
+
+
+def _git_status(d):
+    return subprocess.run(["git", "-C", str(d), "status", "--porcelain", "-uall"], capture_output=True, text=True).stdout
+
+
+def test_migrate_skips_decisions_cache(tmp_path):
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    (ws / "workspace.yaml").write_text("id: t4\n")
+    (ws / ".gitignore").write_text("cache/\n")
+    d = tmp_path / "data"
+    (d / "feedback/decisions").mkdir(parents=True)
+    (d / "feedback/decisions/01.jsonl").write_text("{}\n")
+    (d / "books").mkdir()
+    (d / "books/01.yaml").write_text("x: 1\n")
+    out = gitmode.migrate_from_data_dir(ws, d)
+    assert out["files"] == 1 and not (ws / "feedback/decisions").exists()
+    assert "feedback/decisions/" in (ws / ".gitignore").read_text()

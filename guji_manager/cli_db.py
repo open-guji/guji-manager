@@ -496,14 +496,21 @@ def _git_mode_cmd(args, ws_dir: Path, gitmode) -> dict:
     """git 模式（workspace.yaml 有 ``storage: git``）：pull／push／sync／status 走书仓。"""
     if args.action in ("push", "sync"):
         _write_lock_guard(ws_dir, args.action, args.dry_run)      # 写库锁（全唐文、殿本）git 模式也要认
+    only = list(args.only) if getattr(args, "only", None) else None
     try:
         if args.action == "pull":
-            return gitmode.pull(ws_dir)
+            res = gitmode.pull(ws_dir)
+            if not only:        # 单字决定在 D1 text_decision：拉成本机 decisions/ 缓存（不进 git）
+                res["decisions"] = _decisions_pull(ws_dir, _branch())
+            return res
         if args.action == "push":
-            return _with_web_sync(gitmode.push(ws_dir, dry_run=args.dry_run), ws_dir, gitmode, args.dry_run)
+            res = _with_web_sync(gitmode.push(ws_dir, dry_run=args.dry_run, only=only), ws_dir, gitmode, args.dry_run)
+            res["decisions"] = _decisions_push(ws_dir, _branch(), args.dry_run)
+            return res
         if args.action == "sync":
-            res = gitmode.sync(ws_dir, dry_run=args.dry_run)
+            res = gitmode.sync(ws_dir, dry_run=args.dry_run) if not only else {"pull": gitmode.pull(ws_dir), "push": gitmode.push(ws_dir, dry_run=args.dry_run, only=only)}
             res["push"] = _with_web_sync(res["push"], ws_dir, gitmode, args.dry_run)
+            res["decisions"] = {"pull": _decisions_pull(ws_dir, _branch()) if not only else None, "push": _decisions_push(ws_dir, _branch(), args.dry_run)}
             return res
         return gitmode.status(ws_dir)
     except gitmode.GitModeError as e:
