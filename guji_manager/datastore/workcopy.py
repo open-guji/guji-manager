@@ -1091,10 +1091,21 @@ def pinned_lender_copy(src, name: str, n: int, branch: str, *, cache=None, bucke
     return digest
 
 
-#: 中心库里已整本归档删掉、但仍有书在借的库 → (存着它整套条目的快照所在工作区, 快照号, 快照 digest)。
-#: 殿本 96mid1ogzk 12-30 归档（不恢复）；全上古文 g20 清单里 ``borrow:96mid1ogzk`` 的条目是它的整套真源，
-#: 文本与刻例图都按 sha 在 R2。只在中心库借到 0 行时走这里，归档哪天灌回去了照旧读中心库。
-FROZEN_LENDERS = {"96mid1ogzk": ("98y4ks162q", 20, "glyph-4b451e18cd3b4246")}
+def _frozen_lenders() -> dict[str, tuple[str, int, str]]:
+    """中心库里已整本归档删掉、但仍有书在借的库 → (存着它整套条目的快照所在工作区, 快照号, 快照 digest)。
+
+    登记在书性质表的 ``glyph.frozen_snapshot``。那份快照清单里 ``borrow:<库>`` 的条目是它的整套真源，文本与刻例图都按
+    sha 在 R2。只在中心库借到 0 行时走这里，归档哪天灌回去了照旧读中心库。"""
+    from ..book_policy import load
+    out = {}
+    for w, b in load()[0].items():
+        v = ((b.get("traits") or {}).get("glyph.frozen_snapshot") or {}).get("value")
+        if v:
+            out[w] = (v["owner"], int(v["n"]), v["digest"])
+    return out
+
+
+FROZEN_LENDERS = _frozen_lenders()
 FROZEN_LENDER = ".frozen-lender.json"
 
 
