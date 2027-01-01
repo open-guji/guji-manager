@@ -1443,3 +1443,19 @@ def test_ai_dryrun_report_classifies_plan_ai_cells(monkeypatch):
     assert [r[2] for r in rows] == ["会落·补□", "留现字·其他"]
     h2, r2 = collect.ai_dryrun_report("WS", "1", char, plan, {}, ["1:1:9 被别的闸拦"], ai={"1:1:9": ("乙", "AI文意/y"), "1:1:1": ("字", "AI文意/x")})
     assert "未进计划 1" in h2 and r2[-1][2] == "未进计划" and "被别的闸拦" in r2[-1][7]
+
+
+def test_new_votes_only_all_vols_held_keeps_cursor(tmp_path, monkeypatch):
+    """候选册全被登记停收（collect_hold）时游标不得越过它们的票：记欠收，登记撤了下一趟照收。"""
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    rows = [{"seq": 5, "vol": "01"}]
+    calls = _stub_collect(monkeypatch, tmp_path, rows, {})
+    monkeypatch.setattr(C, "registry_held_vols", lambda t, books, hold=None: {b: "停收" for b in books})
+    C.save_cursor(ws, "tbk0000000", 1, [])
+    assert C.cmd_collect(_args(tmp_path)) == 0
+    cur = C.load_cursor(ws, "tbk0000000")
+    assert cur["seq"] == 1 and cur["pending"] == ["vol01"] and calls["books"] == []
+    monkeypatch.setattr(C, "registry_held_vols", lambda t, books, hold=None: {})
+    assert C.cmd_collect(_args(tmp_path)) == 0
+    assert calls["books"] == ["vol01"]
