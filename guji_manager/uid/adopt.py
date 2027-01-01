@@ -52,6 +52,7 @@ def plan(led: Ledger, char: dict, *, only: dict[str, int] | None = None, pages: 
     cur, ret, umax = led.current(), led.retired(), led.u_max()
     cur_u = {u: k for k, u in cur.items()}
     probs: list[str] = []
+    reused: list[tuple[int, str, int]] = []       # 账里已作废、book-text 还在用：(页, 格, u)
 
     # 1. 要登的新号格
     targets: dict[int, dict[str, int]] = defaultdict(dict)
@@ -71,8 +72,11 @@ def plan(led: Ledger, char: dict, *, only: dict[str, int] | None = None, pages: 
                 targets[p][a] = u
     else:
         for p, d in cells.items():
+            if pages is not None and p not in pages:
+                continue
             for a, (u, _) in d.items():
                 if u in ret:
+                    reused.append((p, a, u))
                     probs.append(f"u{u} 已作废（{ret[u]}），book-text 却把它用在 {a}")
                 elif u > umax or u not in cur_u:
                     targets[p][a] = u
@@ -196,4 +200,4 @@ def plan(led: Ledger, char: dict, *, only: dict[str, int] | None = None, pages: 
                 other += 1
     if bt_umax < max([u for _, u in new_out], default=0):
         probs.append(f"book-text 顶层 u_max={bt_umax} 小于它自己的 u")
-    return {"lines": lines, "probs": probs, "new": new_out, "gone": sorted(gone_all), "moved": moved_out, "other_diff": other}
+    return {"lines": lines, "probs": probs, "new": new_out, "gone": sorted(gone_all), "moved": moved_out, "other_diff": other, "reused": reused}
