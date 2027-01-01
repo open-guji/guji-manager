@@ -904,6 +904,9 @@ JZN_RATIO = 0.6
 #: 全唐文 12-10：「字闕」「二其」「一闕」「謝叔」两个小注字并在一个正文格里，被读成一个怪字（098 册 14:6:22 四其→畔）。
 JZFLAT_ASPECT = 1.5
 JZFLAT_MIN_W = 150
+#: 宽扁但看得出是一个字的不报（2027-01-01，三史 406 格逐格看图：268 格是印章红点把单字的字块撑宽）：坐标对位给的整理本字就是定下的字，
+#: 或字形库首位相似度 ≥ 此值——两个小字并出来的怪字最高只到 0.912（三國志 13:84:2:15），整字认得准的都在 0.93 以上。
+JZFLAT_ONE_COV = 0.93
 JZFLAT_EXEMPT = frozenset("王八玉入二三一士土工")  # 横画长的真单字，宽扁但不是并格
 
 
@@ -929,6 +932,25 @@ def _ref_conf(prod: Path, book: str, page: int) -> dict:
     return ref_confirmed(glyph, aref)
 
 
+def _one_char_ids(prod: Path, book: str, page: int) -> tuple[dict, set]:
+    """一页（{字格 id: 坐标对位的整理本字}，字形库首位 ≥ `JZFLAT_ONE_COV` 的字格 id）；产物缺哪份哪份就空（不豁免）。"""
+    import json
+
+    from .alt_cut import page_alt_cols
+    name = f"p{page:04d}.json"
+
+    def load(step: str) -> dict:
+        try:
+            return json.loads((Path(prod) / book / step / name).read_text(encoding="utf-8"))[step]
+        except (OSError, ValueError, KeyError, TypeError):
+            return {}
+    alt = {str(c) for c in page_alt_cols(Path(prod) / book, page)}      # 换用备选切法的列：定的字不是主切法这一格的
+    ref = {r["id"]: r.get("ref_char") for r in load("align_ref").get("coord") or [] if r["id"].split(":")[2] not in alt}
+    sure = {h["id"] for c in load("glyph_match").get("columns") or [] for h in c.get("chars") or []
+            if h.get("candidates") and float(h["candidates"][0][1]) >= JZFLAT_ONE_COV}
+    return ref, sure
+
+
 def jz_geo_rows(books: list[str], pages: set[int] | None, prod: Path, unchecked=None, ref_ok: list | None = None) -> list[tuple]:
     """只读产物（row_segment、cell_shrink、char_decide），**不要列图**：
     - JZN：夹注 a/b 两半宽度比 < `JZN_RATIO`；
@@ -938,7 +960,8 @@ def jz_geo_rows(books: list[str], pages: set[int] | None, prod: Path, unchecked=
 
     JZN 的参校字证实（12-29，三史 SCADA 夹注未决）：两半的参校字都落在各自字形匹配前 3 名、上下邻格无反证，是窄字挨宽字
     （十｜漢、曰｜攝），中缝没切错，不报；与 cv 的 half_width 同一判据（`seg_screen.ref_ok_cell`）。豁免的记进 ``ref_ok``
-    （行同 cv `geo_ref_ok`），报告里照样看得见。缝切进字里的（教｜便、欲｜畢）字形对不上参校字，照报。"""
+    （行同 cv `geo_ref_ok`），报告里照样看得见。缝切进字里的（教｜便、欲｜畢）字形对不上参校字，照报。
+    JZFLAT 同理：看得出是一个字的（`JZFLAT_ONE_COV`）不报，也记进 ``ref_ok``。"""
     import json
 
     from . import unchecked as _U
@@ -999,6 +1022,7 @@ def jz_geo_rows(books: list[str], pages: set[int] | None, prod: Path, unchecked=
             except (OSError, ValueError, KeyError, TypeError) as e:
                 U.note("seg_check.JZFLAT", f"{b} p{page}", f"cell_shrink／char_decide 读不出（{type(e).__name__}）")
                 continue
+            one = None                     # 本页有 JZFLAT 才读 align_ref／glyph_match
             for c2 in cs:
                 if c2["col"] in cover_cols:
                     continue
@@ -1013,6 +1037,12 @@ def jz_geo_rows(books: list[str], pages: set[int] | None, prod: Path, unchecked=
                     if d is None or d.get("admit"):
                         continue
                     if (d.get("char") or "") in JZFLAT_EXEMPT:
+                        continue
+                    if one is None:
+                        one = _one_char_ids(prod, b, page)
+                    if ch.get("id") in one[1] or (d.get("char") and one[0].get(ch.get("id")) == d["char"]):
+                        if ref_ok is not None:
+                            ref_ok.append((b, page, c2["col"], "JZFLAT", f"{ch.get('slot')}×{w / h:.2f}"))
                         continue
                     rows.append((b, page, c2["col"], "JZFLAT", f"{ch.get('slot')} 字块 {w:.0f}×{h:.0f} 宽扁未放行，疑夹注两字并格"))
     return rows

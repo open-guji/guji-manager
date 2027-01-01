@@ -333,6 +333,31 @@ def test_jz_geo_rows_ref_confirmed_pair_is_hint_only(tmp_path):
     assert [(r["列"], r["处置"]) for r in got] == [("06:3:1", "格高·参校证实")]
 
 
+def test_jz_geo_rows_flat_single_char_is_hint_only(tmp_path):
+    """宽扁但看得出是一个字的不报 JZFLAT、记进 ref_ok（三史 01-01：印章红点撑宽的单字）：定下的字就是整理本字，或字形库首位够像；
+    两个小字并出来的怪字两样都没有 → 照报（三國志 13:84:2:15 的「駰」0.912）。"""
+    import json
+    from guji_manager import seg_check
+    b = tmp_path / "13"
+    for d in ("row_segment", "cell_shrink", "char_decide", "align_ref", "glyph_match"):
+        (b / d).mkdir(parents=True)
+    ids = {s: f"13:84:2:{s}" for s in (5, 6, 7)}
+    (b / "row_segment" / "p0084.json").write_text(json.dumps({"cells": {"columns": [{"col": 2, "cells": []}]}}))
+    (b / "cell_shrink" / "p0084.json").write_text(json.dumps({"char_index": {"columns": [{"col": 2, "chars": [
+        {"id": i, "slot": s, "sub": None, "cell_type": "char", "bbox_col": [5, 0, 205, 110]} for s, i in ids.items()]}]}}))
+    (b / "char_decide" / "p0084.json").write_text(json.dumps({"char_decide": {"columns": [{"col": 2, "chars": [
+        {"slot": 5, "sub": None, "char": "字", "admit": False}, {"slot": 6, "sub": None, "char": "孤", "admit": False},
+        {"slot": 7, "sub": None, "char": "駰", "admit": False}]}]}}))
+    (b / "align_ref" / "p0084.json").write_text(json.dumps({"align_ref": {"coord": [{"id": ids[5], "ref_char": "字"}]}}))
+    (b / "glyph_match" / "p0084.json").write_text(json.dumps({"glyph_match": {"columns": [{"col": 2, "chars": [
+        {"id": ids[5], "candidates": [["宗", 0.88]]}, {"id": ids[6], "candidates": [["孤", 0.97]]},
+        {"id": ids[7], "candidates": [["駰", 0.912]]}]}]}}))
+    ok = []
+    rows = seg_check.jz_geo_rows(["13"], None, tmp_path, ref_ok=ok)
+    assert [(r[3], r[4].split()[0]) for r in rows] == [("JZFLAT", "7")]
+    assert ok == [("13", 84, 2, "JZFLAT", "5×1.82"), ("13", 84, 2, "JZFLAT", "6×1.82")]
+
+
 def test_jz_geo_rows_skips_cover_tpl_column(tmp_path):
     """卷首题列（cv cover_tpl_dp 一字一格）：字块被印章噪点连宽不是夹注并格，JZFLAT 不查；同页非题列照查（汉书38:2:2、40:2:1，P1）。"""
     import json
