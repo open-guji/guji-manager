@@ -86,7 +86,7 @@ def test_need_human_same_base_blocks_for_30_days_but_other_base_only_12h():
 def test_uid_audit_paused_by_exception_registry():
     """汉书账修完之前自检不提单：例外登记 EX-128（机制 uid_audit_skip）；别的书照跑；读不出登记表当没有。"""
     p = audit.paused_books()
-    assert "988g89tszv" in p and "988g44mdch" not in p
+    assert {"988g89tszv", "988g44mdch", "988g25ri0x"} <= set(p) and "995ejelvk0" not in p        # 汉书、三国志、后汉书换包入账期间只查不提单；别的书照跑
 
 
 def test_paused_books_unreadable_registry_means_none(monkeypatch):
