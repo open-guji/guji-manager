@@ -4,6 +4,12 @@
 
 ## [Unreleased]
 
+## [0.8.237] - 2027-01-01
+
+> 发版说明：借库借到已归档的殿本时改按固定字形库快照读，98y4ks162q 用本版重交即可拉库；只读，不写中心库。其余行为不变。
+
+- PATCH：借库 96mid1ogzk（殿本，12-30 已归档出中心库）时，中心库借到 0 行改从固定字形库快照（全上古文 g20 清单，登记在书性质表）按 sha 取，不再报错。
+
 ## [0.8.236] - 2027-01-01
 
 - PATCH（1-01）：git 模式补缺口：①`uid audit`／`uid archive-ready` 跨书审计读到 git 书的书仓账本（gitmode.audit_scope）；②land-web 对 git 书把骨架目录指向本机书仓，`db pull/push/sync --only` 走 git，单字决定仍走中心库 text_decision（本机 decisions/ 缓存加进 .gitignore，不进 git）；③`db push --only` 在 git 模式只提交点名路径。
