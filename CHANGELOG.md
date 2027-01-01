@@ -4,6 +4,12 @@
 
 ## [Unreleased]
 
+## [0.8.244] - 测试中
+
+- PATCH（1-01，Sheldon-C）：git 模式 `db pull／sync` 后照样拉借来的共享层（配置组 group-*、底库 corpus-base、PUA 码表、借字形库）；书仓没有 .central.json 时按 workspace.yaml 的 id 当标记。缘起：后汉书／三国志钉 wenyuange@30，product overlay 报找不到 .borrowed/group-wenyuange。借字形库拉不到只警告，钉了的组拉不到仍报错。
+- `db git-register` 登记 git_ws 前先核书仓 HEAD：中心库 source_files 登记的每个文件都要已提交且 sha 一致（被 .gitignore 挡掉的文件工作树里有、HEAD 里没有，算缺）；对不上拒登记并列路径。越过：`--waive gitreg_check_ok=<理由> --ticket <号>`。缘起：汉书 01-01 热切换只提交了 19 个文件，约 430 个被忽略挡掉，D1 旧行随后没了。
+- 「库里的行和 source_files 对不上」的提示认 git 模式的书：工作区在 `db_meta` 登记为 `git_ws:<ws>` 时，提示行可能已迁进书仓、先拿书仓远端按 source_files 的 sha 核一遍，拉／推／入账要在书仓检出里做（汉书 13 册 01-01 被误当成库坏了）。
+
 ## [0.8.243] - 2027-01-01
 
 - PATCH（1-01，GM #2596，CV0 复审并发版）：交单预检与执行机准备段的语料钉检查认 git 模式的书（db_meta `git_ws:*`）。钉子账、书库清单、册 yaml 先读书仓；本机没有书仓检出时按单子的 `ws_repo` 浅取 config／books 来核；有书仓时书仓里没有就拦，不再凭 source_files 的旧登记放行。修 12-31 起晋书 12、宋书 15、三国志 05 交单与准备段被误拦「读不到 corpus-pack 清单」。

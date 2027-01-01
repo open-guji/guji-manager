@@ -1,1 +1,0 @@
-- `db git-register` 登记 git_ws 前先核书仓 HEAD：中心库 source_files 登记的每个文件都要已提交且 sha 一致（被 .gitignore 挡掉的文件工作树里有、HEAD 里没有，算缺）；对不上拒登记并列路径。越过：`--waive gitreg_check_ok=<理由> --ticket <号>`。缘起：汉书 01-01 热切换只提交了 19 个文件，约 430 个被忽略挡掉，D1 旧行随后没了。
