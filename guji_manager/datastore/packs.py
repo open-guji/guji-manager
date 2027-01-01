@@ -611,15 +611,41 @@ def _splice_problems(book: str, label: str, man: dict, src) -> list[str]:
             pack_dir = Path(td) / "pack" / book
         except Exception:  # noqa: BLE001
             pass
+        why = ""
         try:
             human, cur = _splice_human(book, (rec or {}).get("pages") or [])
-        except Exception:  # noqa: BLE001
+        except (Exception, SystemExit) as e:  # noqa: BLE001 —— 读不到一律不当通过，原因照实带出
             human = cur = None
-        return SG.check(rec, ml, pack_dir, main_dir, human, cur)
+            why = f"读账／人裁失败：{type(e).__name__}: {str(e)[:300]}"
+        return SG.check(rec, ml, pack_dir, main_dir, human, cur) + ([why] if why else [])
+
+
+def _git_ledger_dir(ws: str, book: str) -> Path | None:
+    """书仓为真源（git 模式）的书：账在书仓 feedback/uid，不在中心库。返回账目录；不是 git 模式返回 None。
+    要读到必须 GUJI_WORKSPACE 指着这本书的书仓，且这一册的账与远端分支一致（只看本机会拿没推、过期的账放行）。"""
+    import subprocess
+    from .archived import git_books
+    from .gitmode import local_repo, remote_ref
+    repo = local_repo(ws)
+    if repo is None:
+        if ws in git_books():
+            raise RuntimeError(f"{ws} 是书仓为真源（git 模式）：账在书仓 feedback/uid，把 GUJI_WORKSPACE 指到它的书仓检出再跑")
+        return None
+    rel = f"feedback/uid/{book}.jsonl"
+    if not (repo / rel).is_file():
+        raise RuntimeError(f"书仓里没有 {rel}：账没读到")
+    ref = remote_ref(repo)
+    if ref is None:
+        raise RuntimeError("书仓没有远端分支，没法核本机账是不是最新的")
+    r = subprocess.run(["git", "-C", str(repo), "show", f"{ref}:{rel}"], capture_output=True)
+    if r.returncode != 0 or r.stdout != (repo / rel).read_bytes():
+        raise RuntimeError(f"书仓本机 {rel} 与远端 {ref} 不一致：先 pull／push 对齐再标 main")
+    return repo / "feedback" / "uid"
 
 
 def _splice_human(book: str, pages: list[int]) -> tuple[set[int], set[int]]:
-    """页单页上有人裁（level=human）的 u 集合，和账里现行的 u 集合。读不到抛异常（调用方记不通过）。"""
+    """页单页上有人裁（level=human）的 u 集合，和账里现行的 u 集合。读不到抛异常（调用方记不通过）。
+    账：git 模式的书读书仓，其余从中心库拉；人裁两种书都在中心库 text_decision（读到 0 条是正常结果）。"""
     import tempfile
     from ..decisions_client import DecisionsClient
     import importlib
@@ -627,9 +653,13 @@ def _splice_human(book: str, pages: list[int]) -> tuple[set[int], set[int]]:
     from ..uid.ledger import Ledger
     ws = _ws_name()
     with tempfile.TemporaryDirectory(prefix="splice_led_") as td:
-        r0 = UBD.pull_ledger(ws, book, Path(td))
-        led = Ledger.load(book, Path(r0) / "feedback" / "uid")
+        led_dir = _git_ledger_dir(ws, book)
+        if led_dir is None:
+            led_dir = Path(UBD.pull_ledger(ws, book, Path(td))) / "feedback" / "uid"
+        led = Ledger.load(book, led_dir)
         cur_map = led.current()
+        if not cur_map:
+            raise RuntimeError(f"{ws} {book} 的账是空的：当作没读到")
         cur = {int(u) for u in cur_map.values()}
         ps = {int(p) for p in pages}
         page_of: dict[int, int] = {}
