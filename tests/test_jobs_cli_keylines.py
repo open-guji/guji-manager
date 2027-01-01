@@ -197,3 +197,5 @@ def test_spec_ws_repo_name_without_book_id():
         assert cli._spec_ws({"ws_repo": repo, "ws_glob": f"{bid}-*"}) == bid, repo
         assert cli._spec_ws({"ws_repo": repo}) == bid, repo
     assert cli._spec_ws({"ws_repo": "me/some-new-book", "ws_glob": "99k3i35yww-*"}) == "99k3i35yww"
+    assert cli._spec_ws({"ws_repo": "guji-workspace/beixing-guben"}) == "988g7gsqhd"
+    assert cli._spec_ws({"ws_glob": "siku-zongmu*"}) == "96mid1ogzk"
