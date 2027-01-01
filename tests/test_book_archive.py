@@ -102,9 +102,10 @@ def test_borrowers_of_reads_glyph_lib_borrow():
         ("988g3f0wsu", "id: 988g3f0wsu\nglyph_lib:\n  borrow:\n    - 96mid1ogzk\n"),        # 裸字符串写法
         ("988g25ri0x", y.format(w="988g25ri0x", b="glyphlib-wyg-v1")),
         ("96mid1ogzk", y.format(w="96mid1ogzk", b="x")),                                 # 自己不算
+        ("988g6pbuo3", "id: 988g6pbuo3\nglyph_lib:\n  borrow:\n    - {from: siku-zongmu, scope: human+auto}\n"),   # 旧名
         ("bad", "glyph_lib: [unclosed"),
     ])
     got = ba.borrowers_of(con, "96mid1ogzk")
-    assert sorted(x["ws"] for x in got) == ["988g3f0wsu", "98y4ks162q"]
+    assert sorted(x["ws"] for x in got) == ["988g3f0wsu", "988g6pbuo3", "98y4ks162q"]
     assert {x["ws"]: x["scope"] for x in got} == {"988g3f0wsu": "all", "98y4ks162q": "human"}
     assert ba.borrowers_of(con, "nobody") == []
