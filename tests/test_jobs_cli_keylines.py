@@ -188,3 +188,12 @@ def test_pack_name_queued(monkeypatch):
     assert cli._pack_name_taken({**spec, "output": {"change": "x2", "pack": True}}) is None
     monkeypatch.setattr(cli.S, "DB", lambda: (lambda *a, **k: (_ for _ in ()).throw(SystemExit("库连不上"))))
     assert cli._pack_name_taken(spec) is None                         # 查不了放过
+
+
+def test_spec_ws_repo_name_without_book_id():
+    """书仓名带连字符又不带书 id（脉经 mai-jing）：按登记表／ws_glob 认书，不能截仓名首段（01-01 交单被误拦「没有 main 包」）。"""
+    from guji_manager.jobs import cli, spec as SP
+    for bid, repo in SP.WS_REPOS.items():
+        assert cli._spec_ws({"ws_repo": repo, "ws_glob": f"{bid}-*"}) == bid, repo
+        assert cli._spec_ws({"ws_repo": repo}) == bid, repo
+    assert cli._spec_ws({"ws_repo": "me/some-new-book", "ws_glob": "99k3i35yww-*"}) == "99k3i35yww"
