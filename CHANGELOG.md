@@ -4,6 +4,13 @@
 
 ## [Unreleased]
 
+## [0.8.245] - 测试中
+
+- `guji uid adopt-book-text --skip-refused-pages`：只有「作废号又被 book-text 使用」的拒绝时，那些页整页不写、逐格列出，其余页照常补登（汉书 07、09 第 2 页，01-01）。缺省不变，有一条拒绝就整批不写。
+- 拼接包标 main 的人裁承接检查认 git 模式的书：账读书仓（要与远端分支一致），读不到照旧拦并写明原因。
+- 执行机 torch 统一 2.15.0（CV0 01-01）：runner 缺 torch 时补装钉 `torch==2.15.0`（`GUJI_JOBS_TORCH_PIN` 可改），family extra 上限 <2.16；每次尝试开头记一条事件「管线依赖 torch=… transformers=…」（data.ml_versions），事后能查哪次跑在哪个版本上。起因：执行机混装 2.15／2.16，整库嵌入末位不同、torch 不进指纹；旧 cv（<0.12.17）在 2.16 上读不了 SIKU 官方 .bin。已装的机器不自动重装，由 Ops／EXE 逐台降。
+- PATCH（1-01，Sheldon-C）：新增 `scripts/d1_to_book_repo.py` 与 workflow `d1-sync-book`：汉书 D1→书仓单向同步（双写），只读 D1、只推书仓，没变化不拉不提交，书仓有非同步提交就停。
+
 ## [0.8.244] - 测试中
 
 - PATCH（1-01，Sheldon-C）：git 模式 `db pull／sync` 后照样拉借来的共享层（配置组 group-*、底库 corpus-base、PUA 码表、借字形库）；书仓没有 .central.json 时按 workspace.yaml 的 id 当标记。缘起：后汉书／三国志钉 wenyuange@30，product overlay 报找不到 .borrowed/group-wenyuange。借字形库拉不到只警告，钉了的组拉不到仍报错。
