@@ -1,1 +1,0 @@
-- PATCH（01-01，GM／CV0 试改）：`GUJI_UID_RENUMBER_RETIRED=1` 时，入账遇到账要复活书文 u_retired 里的作废号，改给这些格发新号（缺省仍拒写）。汉书 31、32、35 册用。
