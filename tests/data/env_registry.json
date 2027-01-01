@@ -522,6 +522,11 @@
    "reason": "语料／模型 GitHub 副本旁路的关停开关（0f7bfb5d 引入，=0 关）；不影响产物",
    "expires": "2027-02-28",
    "maps_to": "ops/github_mirror.py 旁路备份；稳定后并进 config/resources.json 或删开关"
+  },
+  "GUJI_UID_RENUMBER_RETIRED": {
+   "reason": "uid advance：要复活 book-text 已作废号的格改发新号（=1 开，缺省关照旧拒写）；汉书 31／32／35、07 第 2 页入账用（7ee78f64）",
+   "expires": "2027-01-31",
+   "maps_to": "uid/__init__.py enter_page；汉书这几册入完账后删开关，或改成命令行参数"
   }
  },
  "internal": {
