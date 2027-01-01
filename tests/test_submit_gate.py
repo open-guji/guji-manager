@@ -434,3 +434,48 @@ def test_reuse_warn_only_when_force_false():
     assert cli._reuse_warn({"force": True, "no_reuse": False})
     assert cli._reuse_warn({"force": True, "no_reuse": True}) is None
     assert cli._reuse_warn({}) is None
+
+
+def _to_git_mode(db, with_manifest_registered=True):
+    """把 WS 改成 git 模式：D1 的 files 行迁走（清单不在 files 表），只剩 source_files 的 sha 登记；册 07 钉 corpus 1（无钉子账）。"""
+    db.execute("CREATE TABLE IF NOT EXISTS db_meta (key TEXT, value TEXT)")
+    db.execute("INSERT INTO db_meta VALUES (?, '1')", (f"git_ws:{WS}",))
+    db.execute("INSERT INTO books VALUES (?,?,?)", (WS, "07", "id: '07'\ncorpus: 1\n"))
+    db.execute("DELETE FROM files WHERE ws = ? AND src_path LIKE 'config/corpus-pack/%'", (WS,))
+    if with_manifest_registered:
+        db.execute("INSERT INTO source_files VALUES (?,?,?)", (WS, "config/corpus-pack/v1/manifest.json", "s"))
+
+
+def test_git_mode_registered_manifest_not_misblocked(cv_repo, db, monkeypatch):
+    """git 模式的书清单只在 source_files（晋书 12、宋书 15、三国志 05，01-01）：本机没有书仓时不误拦，只提示没核内容。"""
+    monkeypatch.delenv("GUJI_WORKSPACE", raising=False)
+    _to_git_mode(db)
+    r = G.check(_spec("07", cv_repo.b), conn=db, probe=False)
+    assert not any("读不到" in p for p in r.problems), r.problems
+    assert any("git 模式" in w and "manifest.json" in w for w in r.warnings)
+
+
+def test_git_mode_missing_manifest_still_blocks(cv_repo, db, monkeypatch):
+    """真缺清单（登记也没有）仍要拦。"""
+    monkeypatch.delenv("GUJI_WORKSPACE", raising=False)
+    _to_git_mode(db, with_manifest_registered=False)
+    r = G.check(_spec("07", cv_repo.b), conn=db, probe=False)
+    assert any("读不到 config/corpus-pack/v1/manifest.json" in p for p in r.problems)
+
+
+def test_git_mode_reads_local_repo(cv_repo, db, monkeypatch, tmp_path):
+    """本机有书仓检出：清单与语料文件按书仓现行内容核，书仓里改了的文件照样拦。"""
+    repo = tmp_path / "ws-repo"
+    (repo / "config" / "corpus-pack" / "v1").mkdir(parents=True)
+    (repo / "corpus").mkdir()
+    (repo / "workspace.yaml").write_text(f"id: {WS}\nstorage: git\n")
+    (repo / "corpus" / "hhs.txt").write_bytes(b"t")
+    (repo / "config" / "corpus-pack" / "v1" / "manifest.json").write_text(
+        json.dumps({"items": [{"root": "ws", "path": "corpus/hhs.txt", "sha256": _sha(b"t")}]}))
+    monkeypatch.setenv("GUJI_WORKSPACE", str(repo))
+    _to_git_mode(db)
+    r = G.check(_spec("07", cv_repo.b), conn=db, probe=False)
+    assert not any("读不到" in p or "已改" in p for p in r.problems), r.problems
+    (repo / "corpus" / "hhs.txt").write_bytes(b"changed")
+    r = G.check(_spec("07", cv_repo.b), conn=db, probe=False)
+    assert any("corpus/hhs.txt 已改" in p for p in r.problems)

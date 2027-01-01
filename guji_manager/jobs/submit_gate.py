@@ -71,22 +71,50 @@ def _rows(cur, sql: str, args) -> list:
 class CentralView:
     """一部书在中心库里的配置视图（只读，按需取、进程内缓存）。``cur`` 是 d1conn 游标（``?`` 占位）。"""
 
-    def __init__(self, cur, ws: str):
+    def __init__(self, cur, ws: str, git_dir: Path | None = None, git_mode: bool = False):
+        """``git_mode``：本册所在工作区是书仓为真源（D1 的 files／books 行已迁走，只剩 source_files 的 sha 登记）；
+        ``git_dir``：本机的书仓检出（没有就 None）。git 模式的本书文件先读书仓，书仓没有再读 D1，都没有才算「没有」
+        （12-31 起晋书 12、宋书 15、三国志 05 交单被误拦「读不到 manifest」，01-01）。"""
         self.cur, self.ws = cur, ws
+        self.git_dir, self.git_mode = git_dir, git_mode
         self._files: dict[tuple[str, str], str | None] = {}
         self._lists: dict[tuple[str, str], set[str]] = {}
+        self.unverified: list[str] = []       # git 模式但本机没有书仓、只能凭 source_files 认「在」而没核内容的路径
+
+    def _git_local(self, ws: str, path: str) -> Path | None:
+        if self.git_dir is None or ws != self.ws:
+            return None
+        f = Path(self.git_dir) / path
+        return f if f.is_file() else None
+
+    def registered(self, ws: str, path: str) -> bool:
+        """git 模式书的文件登记在 source_files（sha），D1 的 files 表没有行。"""
+        if not self.git_mode or ws != self.ws:
+            return False
+        return bool(_rows(self.cur, "SELECT 1 FROM source_files WHERE ws = ? AND src_path = ? LIMIT 1", (ws, path)))
 
     def raw(self, ws: str, path: str) -> str | None:
         k = (ws, path)
         if k not in self._files:
-            r = _rows(self.cur, "SELECT raw FROM files WHERE ws = ? AND src_path = ?", (ws, path))
-            self._files[k] = r[0][0] if r else None
+            loc = self._git_local(ws, path)
+            if loc is not None:
+                self._files[k] = loc.read_text(encoding="utf-8")
+            else:
+                r = _rows(self.cur, "SELECT raw FROM files WHERE ws = ? AND src_path = ?", (ws, path))
+                self._files[k] = r[0][0] if r else None
         return self._files[k]
 
     def has(self, ws: str, path: str) -> bool:
         """中心库 ``ws`` 里有没有这个文件，或以它为目录前缀的文件（模型目录写法）。"""
         if self.raw(ws, path) is not None:
             return True
+        if self.git_mode and ws == self.ws:
+            if self.git_dir is not None and (Path(self.git_dir) / path.rstrip("/")).exists():
+                return True
+            k2 = path.rstrip("/")
+            if _rows(self.cur, "SELECT 1 FROM source_files WHERE ws = ? AND (src_path = ? OR src_path LIKE ?) LIMIT 1",
+                     (ws, k2, k2 + "/%")):
+                return True
         k = (ws, path.rstrip("/"))
         if k not in self._lists:              # 整理本等语料在 corpus_files 表；目录写法按前缀认
             got: set[str] = set()
@@ -107,15 +135,23 @@ class CentralView:
             got: set[str] = set()
             for pre in ("config/", "models/"):
                 got |= {x[0] for x in _rows(self.cur, "SELECT src_path FROM files WHERE ws = ? AND src_path LIKE ? LIMIT 20000", (ws, pre + "%"))}
+                if self.git_mode and ws == self.ws:
+                    got |= {x[0] for x in _rows(self.cur, "SELECT src_path FROM source_files WHERE ws = ? AND src_path LIKE ? LIMIT 20000", (ws, pre + "%"))}
+                    if self.git_dir is not None and (Path(self.git_dir) / pre.rstrip("/")).is_dir():
+                        got |= {f.relative_to(self.git_dir).as_posix() for f in (Path(self.git_dir) / pre.rstrip("/")).rglob("*") if f.is_file()}
             self._lists[k] = got
         return self._lists[k]
 
     def vol_yaml(self, vol: str) -> dict | None:
         import yaml
         r = _rows(self.cur, "SELECT raw FROM books WHERE ws = ? AND book = ?", (self.ws, vol))
-        if not r:
-            return None
-        d = yaml.safe_load(r[0][0]) or {}
+        if r:
+            raw = r[0][0]
+        else:
+            raw = self.raw(self.ws, f"books/{vol}.yaml") if self.git_mode else None   # git 模式：册 yaml 在书仓
+            if raw is None:
+                return None
+        d = yaml.safe_load(raw) or {}
         return d if isinstance(d, dict) else {}
 
     def yaml_file(self, ws: str, path: str) -> dict | None:
@@ -137,6 +173,12 @@ class CentralView:
             sf = _rows(self.cur, "SELECT src_path, sha256 FROM source_files WHERE ws = ? AND src_path LIKE 'config/%'", (self.ws,))
             self._cf = dict(sf)
             self._cf.update(_rows(self.cur, "SELECT src_path, sha256 FROM corpus_files WHERE ws = ?", (self.ws,)))
+            if self.git_mode and self.git_dir is not None:      # git 模式：书仓现行文件为准（source_files 是迁出时的旧登记）
+                import hashlib
+                for sub in ("config", "corpus"):
+                    for f in (Path(self.git_dir) / sub).rglob("*"):
+                        if f.is_file():
+                            self._cf[f.relative_to(self.git_dir).as_posix()] = hashlib.sha256(f.read_bytes()).hexdigest()
         return self._cf
 
 
@@ -723,6 +765,9 @@ def corpus_check(view: CentralView, tree: CvTree, vol: str, layers, overrides: d
         b, v = n, None
         bm = view.json_file(view.ws, f"config/corpus-pack/v{n}/manifest.json")
         g = _int((bm or {}).get("base"))
+        if bm is None and view.registered(view.ws, f"config/corpus-pack/v{n}/manifest.json"):
+            res.warnings.append(f"{vol}：书仓为真源（git 模式）而本机没有书仓检出，书库清单 v{n} 只认得登记在库、没核内容与底库对版；"
+                                f"在书仓里交单（GUJI_WORKSPACE 指书仓）可核全")
     from .._cv import _not_corpus
     cv_base_floor_check(ref, tree.commit, g, vol, n, res)
     # 底库：随 cv 仓走的条目对目标 cv 提交
@@ -759,6 +804,10 @@ def corpus_check(view: CentralView, tree: CvTree, vol: str, layers, overrides: d
     for mp in mans:
         m = view.json_file(view.ws, mp)
         if m is None:
+            if view.registered(view.ws, mp):       # git 模式、本机没有书仓：清单在 source_files 登记着，内容读不到，不误拦
+                res.warnings.append(f"{vol}：书仓为真源（git 模式）而本机没有书仓检出，清单 {mp} 只认得登记在库，条目没逐个核；"
+                                    "在书仓里交单（GUJI_WORKSPACE 指书仓）可核全")
+                continue
             bad.append(f"读不到 {mp}")
             continue
         for it in m.get("items") or []:
@@ -1040,7 +1089,13 @@ def check(spec: dict, *, conn=None, probe: bool = True, only_pins: bool = False)
         if ws is None:
             res.warnings.append(f"中心库认不出 {glob} 的工作区，对版预检没做")
             return res
-        view = CentralView(cur, ws)
+        from ..datastore import archived as _arch, gitmode as _gm
+        git_mode = ws in _arch.git_books(conn)
+        rw = _gm._repo_and_ws() if git_mode else None
+        view = CentralView(cur, ws, git_dir=rw[0] if rw and rw[1] == ws else None, git_mode=git_mode)
+        if git_mode and view.git_dir is None:
+            res.warnings.append(f"{vol}：书仓为真源（git 模式）而本机没有书仓检出（GUJI_WORKSPACE 没指向它）：基础配置、册 yaml、钉子账在 D1 里已迁走，"
+                                "可能读空，语料与配置引用的核对不完整；请在书仓里交单")
         layers, gws, notes = config_layers(view, vol)
         res.problems += [f"{vol}：{x}" for x in notes]
         volume_groups_check(layers, tree, vol, res, ref)
@@ -1062,7 +1117,9 @@ def check(spec: dict, *, conn=None, probe: bool = True, only_pins: bool = False)
         if probe:                                # 现行包带挪界旗而库里没表：从 row_segment 起的局部重跑不收（stroke_guard）
             from . import stroke_guard as SG
 
-            def _table_in_db(rel, _cur=cur, _ws=view.ws):
+            def _table_in_db(rel, _cur=cur, _ws=view.ws, _v=view):
+                if _v.git_mode:                    # git 模式：笔画表在书仓（本机没有书仓就认 source_files 登记）
+                    return _v.has(_ws, rel)
                 try:
                     return bool(_rows(_cur, "SELECT 1 FROM corpus_files WHERE ws=? AND src_path=? LIMIT 1", [_ws, rel]))
                 except BaseException:  # noqa: BLE001
