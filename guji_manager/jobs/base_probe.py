@@ -23,6 +23,47 @@ def pages_arg(s: str | None) -> list[int] | None:
     return out
 
 
+def ignore_extra_cols_on_empty_base(r: dict, base_root, book: str) -> dict:
+    """底包 ``column_windows`` 里一列都没有的页（正文外的页：闸 1 是 skip，column_warp 本来就产出空列表），
+    预检照算窗口，把现算的列全当成「多出来的列」报尺寸不符（全上古文 001 的 p1、2、3、7、13、15、43、176，#33254）。
+    这种页只有「多出来的列」（product 为空）的差，忽略；有真列对不上的页（如 p48 宽 242→200）仍留着。
+    cv dev 599e5f92b 已从源头修，这里给旧 cv 兜底。只在这些页没有别的问题（步骤过期／缺失）时才把页从结果里摘掉。"""
+    from pathlib import Path
+    sm = r.get("size_mismatch") or {}
+    if not sm:
+        return r
+    other = set()
+    for v in (r.get("steps") or {}).values():
+        for k in ("stale", "missing", "failed"):
+            other |= {int(x) for x in (v.get(k) or [])}
+    keep, dropped = {}, []
+    for pg, diffs in sm.items():
+        pgi = int(pg)
+        empty = False
+        if diffs and all(d.get("product") is None for d in diffs) and pgi not in other:
+            f = Path(base_root) / book / "column_warp" / f"p{pgi:04d}.json"
+            try:
+                cols = ((json.loads(f.read_text(encoding="utf-8")).get("column_windows") or {}).get("columns"))
+                empty = cols == []
+            except (OSError, ValueError):
+                empty = False
+        if empty:
+            dropped.append(pgi)
+        else:
+            keep[pg] = diffs
+    if not dropped:
+        return r
+    r = dict(r)
+    r["size_mismatch"] = keep
+    r["size_ignored_empty_base"] = sorted(dropped)
+    bad = {int(x) for x in r.get("stale_pages") or []} - set(dropped) | set(int(k) for k in keep) | other
+    r["stale_pages"] = sorted(bad)
+    if not keep and not r.get("steps"):
+        r["first_stale_step"] = None
+    r["ok"] = not bad
+    return r
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("book")
@@ -42,6 +83,7 @@ def main(argv: list[str] | None = None) -> int:
     except Exception as e:  # noqa: BLE001
         print(json.dumps({"error": f"{type(e).__name__}: {str(e)[:300]}"}, ensure_ascii=False))
         return 2
+    r = ignore_extra_cols_on_empty_base(r, a.base, a.book)
     print(json.dumps(r, ensure_ascii=False, default=str))
     return 0 if r.get("ok") else 1
 
