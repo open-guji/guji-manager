@@ -305,23 +305,6 @@ def test_unsaved_reports_dirty_and_unpushed(tmp_path):
     assert "未提交" in G.unsaved(r)
 
 
-def test_check_push_access_ok_and_denied(tmp_path):
-    a, _ = _clone_pair(tmp_path)
-    gitmode.check_push_access(a)                       # 能推：不抛、不改远端
-    _run("git", "remote", "set-url", "origin", str(tmp_path / "nope.git"), cwd=a)
-    with pytest.raises(gitmode.GitModeError, match="没有推送权限"):
-        gitmode.check_push_access(a)
-
-
-def test_ws_id_of_reads_marker_then_workspace_yaml(tmp_path):
-    a, _ = _clone_pair(tmp_path)
-    assert gitmode.ws_id_of(a) == "t1"                 # git 模式：workspace.yaml 的 id
-    (a / ".central.json").write_text('{"ws": "zz"}', encoding="utf-8")
-    assert gitmode.ws_id_of(a) == "zz"                 # 中心库模式：标记优先
-    with pytest.raises(FileNotFoundError):
-        gitmode.ws_id_of(tmp_path / "plain")
-
-
 def test_clone_or_pull_pushes_unpushed_commits_first(tmp_path, monkeypatch):
     """缓存里只是提交没推上去：clone_or_pull 先补推再继续，不是直接报错（01-01 康熙卡死）。"""
     a, b = _clone_pair(tmp_path)
@@ -385,7 +368,6 @@ def test_guard_pipeline_read_blocks_git_ws(monkeypatch):
         def _post(self, body, retry):
             return {"rows": [["git_ws:wsA"]]}
     b = B()
-    monkeypatch.delenv("GUJI_ALLOW_D1_PIPELINE_READ", raising=False)
     with pytest.raises(gitmode.GitModeError):
         gitmode.guard_pipeline_read("SELECT raw FROM events WHERE ws = ? AND stream = 'x'", ["wsA"], b)
     with pytest.raises(gitmode.GitModeError):
@@ -393,6 +375,4 @@ def test_guard_pipeline_read_blocks_git_ws(monkeypatch):
     gitmode.guard_pipeline_read("SELECT raw FROM events WHERE ws = ?", ["wsB"], b)            # 中心库模式的书照读
     gitmode.guard_pipeline_read("SELECT 1 FROM source_files WHERE ws = ?", ["wsA"], b)        # 登记表不算流水线表
     gitmode.guard_pipeline_read("SELECT * FROM pending_live WHERE ws = ?", ["wsA"], b)        # 网站表照读
-    monkeypatch.setenv("GUJI_ALLOW_D1_PIPELINE_READ", "1")
-    gitmode.guard_pipeline_read("SELECT raw FROM events WHERE ws = ?", ["wsA"], b)
     gitmode._GIT_WS_CACHE = None

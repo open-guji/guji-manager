@@ -349,8 +349,8 @@ def _str_params(params) -> set[str]:
 
 def guard_pipeline_read(sql: str, params, backend) -> None:
     """读语句碰流水线表、且参数里有书仓为真源的工作区号＝读错地方：直接报错，不回空结果（空结果会被当成「这书没有数据」）。
-    ``GUJI_ALLOW_D1_PIPELINE_READ=1`` 放行（迁移核对脚本用）。"""
-    if os.environ.get("GUJI_ALLOW_D1_PIPELINE_READ") == "1" or not params:
+    迁移核对脚本读这些表要绕过时，直接走 ``backend._post``（不经 ``read``）。"""
+    if not params:
         return
     tables = {t.lower() for t in re.findall(r"\b(?:from|join)\s+([A-Za-z_]\w*)", sql, re.I)}
     if not tables & PIPELINE_TABLES:
@@ -361,7 +361,7 @@ def guard_pipeline_read(sql: str, params, backend) -> None:
     hit = sorted(vals & _git_ws_set(backend))
     if hit:
         raise GitModeError(f"工作区 {','.join(hit)} 的 {','.join(sorted(tables & PIPELINE_TABLES))} 数据在书仓里，中心库没有：不读 D1，"
-                           "请读书仓文件（GUJI_WORKSPACE 指书仓；迁移核对脚本可设 GUJI_ALLOW_D1_PIPELINE_READ=1）")
+                           "请读书仓文件（GUJI_WORKSPACE 指书仓）")
 
 
 def ignore_decisions(ws_dir: Path | str) -> None:
