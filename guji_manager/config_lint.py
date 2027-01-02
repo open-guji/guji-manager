@@ -146,7 +146,8 @@ def rule_l1(vol: str, eff: dict, switch_rows: int | None, file_ok: bool | None =
 def rule_l2(vol: str, layers: list[tuple[str, dict]]) -> Row:
     """L2：页型缺必要参数（按各层 page_kinds 与参数合并后的值查）。"""
     eff = merged(layers)
-    pk = eff.get("page_kinds") if isinstance(eff.get("page_kinds"), dict) else {}
+    from .page_kinds_of import kinds_of
+    pk = kinds_of(eff)
     hits: list[str] = []
     checked = 0
     for kind, path, why in REQUIRED_PARAMS:
@@ -255,7 +256,8 @@ def rule_l5(vol: str, eff: dict, deviating: list[int] | None) -> Row:
     if deviating is None:
         return Row(vol, "L5", "skip", note="没扫：本机没有该册主包 cut_gate（先 `guji products pack fetch <册>`，再 lint）")
     named = set()
-    for x in (_get(eff, ("page_kinds", "juanshou")) or []):
+    from .page_kinds_of import kinds_of
+    for x in (kinds_of(eff).get("juanshou") or []):
         try:
             named.add(int(x))
         except (TypeError, ValueError):

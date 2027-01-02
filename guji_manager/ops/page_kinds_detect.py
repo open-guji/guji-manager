@@ -268,17 +268,55 @@ def suggest(res: dict, *, gap: int = GAP, blind: bool = False, table_gap: int = 
     }
 
 
+def _rt():
+    """ruamel 往返读写（册 yaml 的写法：序列缩进 2、短横后 2）；原在已删的 ops/page_kinds_migrate。"""
+    from ruamel.yaml import YAML
+    y = YAML()
+    y.preserve_quotes = True
+    y.width = 4096
+    y.allow_unicode = True
+    y.indent(mapping=2, sequence=4, offset=2)
+    return y
+
+
+def _use_page_layout(data) -> bool:
+    """这册写新写法 page_layout 吗：已经写了 page_layout，或没有旧的顶层 page_kinds 且装的 cv 认 page_layout（2027-01-02）。"""
+    if not hasattr(data, "get"):
+        return False
+    if data.get("page_layout") is not None:
+        return True
+    if data.get("page_kinds") is not None:
+        return False
+    try:
+        from .. import _cv
+        _cv.page_layout_add_kind
+    except (AttributeError, ImportError):
+        return False
+    return True
+
+
 def merge_into_yaml(text: str, add: dict[str, list[int]]) -> tuple[str | None, dict[str, list[int]]]:
     """把建议并进册 yaml 的 `page_kinds`（只加页，不改已有的任何一项、不动别处）。返回 (新文本 | None 表示无变化, 实际新增 {类: 页})。
 
     已有的写法保留原样（含 `"39-96"` 这类区间串）；新增页以 ruamel 序列追加。往返读写，注释和排版尽量保留。"""
-    from .page_kinds_migrate import _rt
     from .._cv import _expand_pages
     import io
     y = _rt()
     data = y.load(text)
     if not hasattr(data, "get"):
         return None, {}
+    if _use_page_layout(data):                 # 新写法：经 cv 的 page_layout_edit 加（已点名的页不动）
+        from .. import _cv
+        added = {}
+        for kind, pages in add.items():
+            got = _cv.page_layout_add_kind(data, kind, pages)
+            if got:
+                added[kind] = got
+        if not added:
+            return None, {}
+        buf = io.StringIO()
+        y.dump(data, buf)
+        return buf.getvalue(), added
     pk = data.get("page_kinds")
     added: dict[str, list[int]] = {}
     if pk is None:
@@ -376,16 +414,30 @@ def guanxian_recipe(book, pages: list[int]) -> tuple[dict, list[int]]:
 
 def merge_params_into_yaml(text: str, add: dict[str, dict]) -> tuple[str | None, int]:
     """把 ``{step: {参数: {页: 值}}}`` 并进册 yaml 的 ``params``（只加没写过的页，不改已有项）。返回 (新文本｜None, 新增页数)。"""
-    from .page_kinds_migrate import _rt
     import io
     y = _rt()
     data = y.load(text)
     if not hasattr(data, "get"):
         return None, 0
-    params = data.get("params")
-    if params is None:
-        data["params"] = params = {}
     n = 0
+    if _use_page_layout(data):                 # 新写法：按页列数、按列页型写进 page_layout，别的（vline_overrides）照旧进 params
+        from .. import _cv
+        add = {st: dict(kv) for st, kv in add.items()}
+        per: dict[int, dict] = {}
+        for st in list(add):
+            cols = add[st].pop("expected_cols_pages", None)
+            for pg, v in (cols or {}).items():
+                per.setdefault(int(pg), {})["cols"] = v
+            ck = add[st].pop("col_kind_pages", None)
+            for pg, cs in (ck or {}).items():
+                per.setdefault(int(pg), {}).setdefault("columns", {}).update({str(c): k for c, k in cs.items()})
+            if not add[st]:
+                add.pop(st)
+        for pg, e in per.items():
+            n += _cv.page_layout_add_page_params(data, pg, e)
+    params = data.get("params")
+    if params is None and add:
+        data["params"] = params = {}
     for st, kv in add.items():
         sub = params.get(st)
         if sub is None:
@@ -407,12 +459,19 @@ def merge_params_into_yaml(text: str, add: dict[str, dict]) -> tuple[str | None,
 
 def remove_pages_from_kind(text: str, kind: str, pages: list[int]) -> tuple[str | None, list[int]]:
     """把 `pages` 从册 yaml `page_kinds.<kind>` 里拿掉（区间串展开后重写）。返回 (新文本 | None 无变化, 实际拿掉的页)。"""
-    from .page_kinds_migrate import _rt
     from .._cv import _expand_pages
     import io
     from ruamel.yaml.scalarstring import DoubleQuotedScalarString as Q
     y = _rt()
     data = y.load(text)
+    if _use_page_layout(data):
+        from .. import _cv
+        gone = _cv.page_layout_remove_kind(data, kind, pages)
+        if not gone:
+            return None, []
+        buf = io.StringIO()
+        y.dump(data, buf)
+        return buf.getvalue(), gone
     pk = data.get("page_kinds") if hasattr(data, "get") else None
     cur = None if pk is None else pk.get(kind)
     if not isinstance(cur, (list, tuple)):

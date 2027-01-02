@@ -88,10 +88,11 @@ def cols_of(seed, table=frozenset()):
 
 
 def table_cols_of(yaml_text):
-    """册 yaml page_kinds.table_cols → {页: {列号}}；列写法 5、"6-8" 都认。"""
+    """册 yaml 的表格列（page_layout 列级 col_kind: table，或旧写法 page_kinds.table_cols）→ {页: {列号}}；列写法 5、"6-8" 都认。"""
     import yaml
+    from .page_kinds_of import kinds_of
     try:
-        tc = ((yaml.safe_load(yaml_text) or {}).get("page_kinds") or {}).get("table_cols") or {}
+        tc = kinds_of(yaml.safe_load(yaml_text) or {}).get("table_cols") or {}
     except yaml.YAMLError:
         return {}
     out = {}

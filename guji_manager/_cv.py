@@ -256,6 +256,10 @@ _FALLBACK: dict[str, tuple[str, str | None]] = {
     "K_MIN": ("clustering.glyph_db", "K_MIN"),
     "KIND_PARAM": ("core.page_kinds", "KIND_PARAM"),
     "load_page_kinds": ("core.page_kinds", "load_page_kinds"),
+    "page_kinds_of_layer": ("core.page_layout_compat", "kinds_of_layer"),     # cv ≥ 0eca182d（page_layout）
+    "page_layout_add_kind": ("core.page_layout_edit", "add_kind"),
+    "page_layout_remove_kind": ("core.page_layout_edit", "remove_kind"),
+    "page_layout_add_page_params": ("core.page_layout_edit", "add_page_params"),
     "params_hash": ("core.engine", "params_hash"),
     "core_corpus_pin_REPO_ROOT": ("core.corpus_pin", "REPO_ROOT"),
     "ADMIT_STEP": ("report.slots", "ADMIT_STEP"),
