@@ -520,6 +520,25 @@ def _git_refresh_shared(ws_dir: Path) -> dict:
     return {"shared": out} if out else {}
 
 
+#: 跨书共享库（仍放中心库，01-02 Sheldon 还没定搬不搬）：这些工作区的 db push／sync 照旧
+SHARED_WS_PREFIXES = ("glyphlib-", "group-", "corpus-base", "pua-")
+
+
+def _refuse_d1_book(ws_dir: Path, action: str) -> None:
+    """书数据只走书仓（01-02 Sheldon）：中心库模式的书（有 .central.json、不是跨书共享库）不再往中心库推。"""
+    import json as _j
+    f = Path(ws_dir) / ".central.json"
+    if not f.is_file():
+        return
+    try:
+        ws = str(_j.loads(f.read_text(encoding="utf-8")).get("ws") or "")
+    except (OSError, ValueError):
+        return
+    if ws and not ws.startswith(SHARED_WS_PREFIXES):
+        raise SystemExit(f"db {action}：{ws} 的书数据现在只走书仓，不再推中心库。先 `guji db to-git -w {ws_dir}`（把它迁成书仓），"
+                         "再在书仓里 git commit／push；已迁的书请 clone 书仓（guji-workspace 组织）。")
+
+
 def _git_mode_cmd(args, ws_dir: Path, gitmode) -> dict:
     """git 模式（workspace.yaml 有 ``storage: git``）：pull／push／sync／status 走书仓。"""
     if args.action in ("push", "sync"):
@@ -600,6 +619,8 @@ def cmd_db(args) -> None:
         if gitmode.is_git_mode(ws_dir):
             _print(_git_mode_cmd(args, ws_dir, gitmode))
             return
+    if args.action in ("push", "sync") and ws_dir is not None:
+        _refuse_d1_book(ws_dir, args.action)
     if args.action == "to-git":
         _print(_to_git_cmd(args, ws_dir))
         return
