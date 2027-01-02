@@ -190,3 +190,25 @@ def test_git_books_knows_both_names():
     from guji_manager.datastore import archived
     out = archived.git_books(C())
     assert {"beixing-guben", "988g7gsqhd", "988g1tl8u9"} <= out
+
+
+def test_frozen_lender_reads_manifest_from_repo_when_owner_is_git_book(monkeypatch, tmp_path):
+    """快照所在工作区已是书仓书：清单读它的书仓（纳兰词借殿本归档库、快照在全上古文）。"""
+    import json
+    import pytest
+    from guji_manager.datastore import archived, gitmode, workcopy as wc
+    calls = []
+    monkeypatch.setattr(archived, "git_books", lambda conn=None: {"98y4ks162q"})
+    owner, n, digest = wc.FROZEN_LENDERS[wc.WS_ALIAS.get("96mid1ogzk", "96mid1ogzk")]
+
+    def fake_lender(ws, root, paths=()):
+        calls.append((ws, paths))
+        p = root / f"config/glyph-pack/g{n}/manifest.json"
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(json.dumps({"digest": "wrong", "items": []}), encoding="utf-8")
+        return "abc"
+    monkeypatch.setattr(gitmode, "lender_copy", fake_lender)
+    monkeypatch.setattr(wc, "borrowed_root", lambda name, branch: tmp_path / "b" / name)
+    with pytest.raises(SystemExit, match="清单对不上"):       # 清单读到了（走的是书仓），digest 不符才停
+        wc.frozen_lender_copy(object(), "96mid1ogzk", "main", cache=object())
+    assert calls and calls[0][0] == owner
