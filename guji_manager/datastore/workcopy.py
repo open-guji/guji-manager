@@ -1152,8 +1152,14 @@ def frozen_lender_copy(src, name: str, branch: str, *, cache=None, bucket: str =
     rel = _PACK_MAN.format(n=n)
     why = f"归档库 {name} 要从 {owner} 的字形库快照 g{n} 取，"
     try:
-        materialize(src, owner, tmp / "man", (rel,), cache=cache, bucket=bucket, with_images=False)
-        man = json.loads((tmp / "man" / rel).read_text(encoding="utf-8"))
+        from . import archived as _arch, gitmode as _gm
+        if owner in _arch.git_books():       # 快照所在工作区已是书仓书：清单在它的书仓里，中心库没有（01-02 纳兰词借殿本归档库）
+            gdir = root.parent / f".{owner}.gitman"
+            _gm.lender_copy(owner, gdir, paths=(rel.rsplit("/", 1)[0],))
+            man = json.loads((gdir / rel).read_text(encoding="utf-8"))
+        else:
+            materialize(src, owner, tmp / "man", (rel,), cache=cache, bucket=bucket, with_images=False)
+            man = json.loads((tmp / "man" / rel).read_text(encoding="utf-8"))
     except Exception as e:  # noqa: BLE001
         shutil.rmtree(tmp, ignore_errors=True)
         raise SystemExit(why + f"但读不到清单（{rel}）：{e}") from e
