@@ -520,6 +520,61 @@ def _git_refresh_shared(ws_dir: Path) -> dict:
     return {"shared": out} if out else {}
 
 
+def git_ensure_glyph_db(ws_dir: Path, *, force: bool = False) -> dict:
+    """书仓模式 pull 之后：本机 ``output/glyph.db``（被 .gitignore 的派生库）缺失、是空库、或比账本
+    ``output/glyph_store/`` 旧（账本树哈希／借库签名与上次重建时不同）就重建。中心库模式的 db pull 顺带做这件事，
+    书仓模式原先漏了（01-02 汉书收单干跑「no such table: instances」）。账本有实例而重建后仍是空库 → 报错停下，不当空库继续。
+    书没有字形库账本（没有 output/glyph_store）时什么都不做。"""
+    import subprocess
+    from ._cv import BlobCache, WorkerSource
+    from .datastore import workcopy as wc
+    from .datastore.scope import GS
+    from .ops.central_glyph import glyph_hooks
+    ws_dir = Path(ws_dir)
+    store = ws_dir / GS.rstrip("/")
+    if not store.is_dir():
+        return {}
+    hooks = glyph_hooks(ws_dir)
+    db = Path(hooks.db_path)
+    tree = subprocess.run(["git", "-C", str(ws_dir), "rev-parse", f"HEAD:{GS.rstrip('/')}"],
+                          capture_output=True, text=True).stdout.strip()
+    dirty = bool(subprocess.run(["git", "-C", str(ws_dir), "status", "--porcelain", "--", GS],
+                                capture_output=True, text=True).stdout.strip())
+    extras, bsig = [], []
+    if wc.borrow_entries(ws_dir):
+        extras, bsig = wc.borrow_stores(WorkerSource(branch=_branch()), ws_dir, cache=BlobCache(), bucket="main")
+    stamp = db.with_name(".glyph_db_git_stamp")
+    want = f"{tree}{'+dirty' if dirty else ''}|{'|'.join(bsig)}"
+    have = stamp.read_text(encoding="utf-8").strip() if stamp.is_file() else None
+    n = wc._db_instances(db)
+    if not force and db.is_file() and n and have == want and not dirty:
+        return {"glyph_db": "up_to_date", "instances": n}
+    summary = hooks.rebuild(ws_dir, store, db, extras)
+    n = wc._db_instances(db)
+    inst_ledger = store / "instances"
+    has_rows = any(f.stat().st_size > 0 for f in store.rglob("*.jsonl") if f.parent == inst_ledger or f.name == "instances.jsonl")
+    if not n and has_rows:
+        raise SystemExit(f"✗ 重建 glyph.db 后仍是空库（0 个实例），账本 {store} 有内容：不能当空库继续，停下。")
+    stamp.write_text(want, encoding="utf-8")
+    return {"glyph_db": "rebuilt", "instances": n, "summary": summary if isinstance(summary, (dict, str)) else str(summary)[:200]}
+
+
+def git_prepare_workspace(ws_dir: Path) -> dict:
+    """书仓克隆好之后、跑流水线之前要补齐的本机派生物，等同书仓模式 ``guji db pull`` 的后半（收单、land-web 不走 db pull，
+    01-02 汉书 glyph.db、朱楓林集 feedback/decisions 缺失都是漏了这一步）：借来的共享层只读副本、glyph.db 重建、
+    中心库单字决定缓存（text_decision → feedback/decisions，拉不到或拉空而中心库有则报错停下）。"""
+    from .datastore import gitmode
+    from . import decisions_sync
+    ws_dir = Path(ws_dir)
+    res = dict(_git_refresh_shared(ws_dir))
+    res["glyph"] = git_ensure_glyph_db(ws_dir)
+    gitmode.ignore_decisions(ws_dir)
+    res["decisions"] = _decisions_pull(ws_dir, _branch())
+    if res["decisions"].get("error") and not res["decisions"].get("skipped"):
+        raise gitmode.GitModeError(f"拉单字决定失败，书仓里的人裁不全，停下：{res['decisions']['error']}")
+    decisions_sync.require_decisions(ws_dir, branch=_branch())
+    return res
+
 #: 跨书共享库（仍放中心库，01-02 Sheldon 还没定搬不搬）：这些工作区的 db push／sync 照旧
 SHARED_WS_PREFIXES = ("glyphlib-", "group-", "corpus-base", "pua-")
 
@@ -564,6 +619,7 @@ def _git_mode_cmd(args, ws_dir: Path, gitmode) -> dict:
         if args.action == "pull":
             res = gitmode.pull(ws_dir)
             res.update(_git_refresh_shared(ws_dir))
+            res["glyph"] = git_ensure_glyph_db(ws_dir)        # 派生的 glyph.db 按账本重建（缺／空／旧）；缺库不当空库继续
             if not only:        # 单字决定在 D1 text_decision：拉成本机 decisions/ 缓存（不进 git）
                 gitmode.ignore_decisions(ws_dir)
                 res["decisions"] = _decisions_pull(ws_dir, _branch())
@@ -580,6 +636,7 @@ def _git_mode_cmd(args, ws_dir: Path, gitmode) -> dict:
             res = gitmode.sync(ws_dir, dry_run=args.dry_run) if not only else {"pull": gitmode.pull(ws_dir), "push": gitmode.push(ws_dir, dry_run=args.dry_run, only=only)}
             if not args.dry_run:
                 res["shared"] = _git_refresh_shared(ws_dir)
+                res["glyph"] = git_ensure_glyph_db(ws_dir)
             res["push"] = _with_web_sync(res["push"], ws_dir, gitmode, args.dry_run)
             res["decisions"] = {"pull": _decisions_pull(ws_dir, _branch()) if not only else None, "push": _decisions_push(ws_dir, _branch(), args.dry_run)}
             return res

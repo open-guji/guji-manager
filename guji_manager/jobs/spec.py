@@ -105,7 +105,7 @@ WS_REPOS = {"96mid1ogzk": "guji-workspace/96mid1ogzk-si-ku-zong-mu",
 
 #: 中心库工作区 id 是短名、不等于 10 位书 ID 的老书（同 uid/audit.WS_BOOK_ID）。bench 登记表按工作区 id 写书（殿本 siku-zongmu），
 #: 找书仓要先换成书 ID（2026-11-30 #18598：按 siku-zongmu-* 找书仓 0 个）。
-WS_SHORT_IDS = {"siku-zongmu": "96mid1ogzk", "beixing-guben": "988g7gsqhd"}
+WS_SHORT_IDS = {"siku-zongmu": "96mid1ogzk", "beixing-guben": "988g7gsqhd", "youxue-aotou": "998a1ukohs"}
 
 
 def repo_book_id(book: str) -> str:
