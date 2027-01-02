@@ -1,0 +1,1 @@
+- PATCH（2027-01-02，WYG 少见字线，用户同意）：`guji-manager review-pages char ingest` 加 `--human-ref`（用户原话消息号 cmsg_…／Jira 票 GUJI-n／点选事件号 evt_…，逗号分隔可多个；格式不对直接停）：写进每条人裁 confirm 的 payload，落库后就是 text_decision 行的 `extra.human_ref`；level=human 不带会在 stderr 提示缺凭据（本人显示名只告警，非本人账号 2027-01-11 起中心库拒写）。缺省行为不变。
