@@ -307,7 +307,7 @@ def _repo_codepoints(ws: str, work: Path | None = None) -> str | None:
     from ..datastore import gitmode
     repo = gitmode.repo_of(ws)
     req = urllib.request.Request(f"https://raw.githubusercontent.com/guji-workspace/{repo}/HEAD/config/codepoints.yaml")
-    tok = os.environ.get("GUJI_WORKSPACE_TOKEN") or os.environ.get("GUJI_WORKSPACE_READ_TOKEN")
+    tok = os.environ.get("GUJI_WORKSPACE_TOKEN")
     if tok:
         req.add_header("Authorization", f"token {tok}")
     try:
