@@ -4,6 +4,10 @@
 
 ## [Unreleased]
 
+## [0.8.262] - 测试中
+
+- PATCH（01-02）：收单／land-web 的书仓准备步骤（`git_prepare_workspace`）在 Actions 里认 `GUJI_DATA_TOKEN_PROD`／`GUJI_DATA_TOKEN_READ`（进程内临时当 `GUJI_DATA_TOKEN`，用完还原）：v0.8.261 干跑里脉经、朱楓林集、後汉书、全唐文报「缺环境变量 GUJI_DATA_TOKEN」。
+
 ## [0.8.261] - 测试中
 
 - PATCH（01-02）：书仓模式的书收单／land-web 不再缺本机派生物——新增 `cli_db.git_prepare_workspace`（借来的共享层只读副本、glyph.db 按账本重建［缺／空／比账本旧；重建后仍是空库而账本有内容则报错停下］、中心库单字决定拉进 feedback/decisions），`guji db pull`／`sync`、collect-all、land-web 都走它（汉书 `no such table: instances`、朱楓林集缺 decisions 的根因）；工作区→书仓名改按 `WS_REPOS`／组织里按书号找（`gitmode.repo_of`，史記老目录名 sjws 克隆不到的根因；33 本逐本解析并连上远端）；`git_books()` 书名、书号两个名都认（北行日錄、幼学须知）；借库是书仓书（朱楓林集借全唐文）时稀疏克隆它的书仓当借库（`gitmode.lender_copy`）。
