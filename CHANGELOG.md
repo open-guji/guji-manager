@@ -4,6 +4,10 @@
 
 ## [Unreleased]
 
+## [0.8.257] - 测试中
+
+- PATCH（01-02，GM）：收单矩阵加康熙 988mhdsvsz、陈书 988g65z4zr（书仓模式，v0.8.254/255 下收过，参数 --no-ai）；全唐文、全上古文、史記、朱楓林集暂不在矩阵。
+
 ## [0.8.256] - 测试中
 
 - PATCH（01-02，书仓）：交单预检（recompute.recipe 书层／语料清单／钉子账）、手工切格钉（submit_light）、铺底包页变更（auto_pages）对 git 书读书仓文件；`guji db push／sync` 对中心库模式的书（跨书共享库除外）报错并提示 to-git。
