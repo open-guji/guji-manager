@@ -155,8 +155,10 @@ def git_prepare(book: str) -> str:
         ws = ws_of(db, book)
         dn = q(db, "SELECT dir FROM workspaces WHERE ws = ?", [ws])[0]["dir"]
         root = Path(os.environ.get("GUJI_LAND_WEB_ROOT") or Path.home() / "land-web") / "repos"
-        repo = gitmode.clone_or_pull(root / dn, dn)
+        repo = gitmode.clone_or_pull(root / dn, gitmode.repo_of(ws, dn))
         gitmode.check_push_access(repo)
+        from guji_manager import cli_db
+        cli_db.git_prepare_workspace(repo)      # 共享层、glyph.db 重建、单字决定缓存（同 db pull 后半；书仓只带账本）
     except (SystemExit, Exception) as e:  # noqa: BLE001 —— 书仓取不到只跳过这本，不拖别的书
         return f"git 模式书仓准备失败：{str(e)[-300:]}"
     os.environ["GUJI_WORKSPACE"] = str(repo)

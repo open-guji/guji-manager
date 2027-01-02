@@ -132,10 +132,14 @@ def ensure_workspace(ws_root: Path, ws_id: str, dir_name: str, env) -> Path:
         # 书仓为真源（git 模式）：克隆书仓当工作区；GUJI_WORKSPACE 指它，账读书仓文件，db pull／push 走 git
         if ws.exists() and not (ws / ".git").exists():
             shutil.rmtree(ws)                  # 跨轮缓存里旧的 D1 工作区目录（有 .central.json、没 .git）：清掉再克隆
-        gitmode.clone_or_pull(ws, dir_name)
+        gitmode.clone_or_pull(ws, gitmode.repo_of(ws_id, dir_name))
         if not os.environ.get("COLLECT_DRY"):
             gitmode.check_push_access(ws)        # 演练不写；真收先核推送权限，别收完才发现推不上去（01-01 康熙 403）
         env["GUJI_WORKSPACE"] = str(ws)
+        # 同 `guji db pull`（书仓模式）：借来的共享层拉成只读副本、glyph.db 按账本重建（缺／空／旧）。缺了就是 01-02 汉书
+        # 「no such table: instances」：书仓只带账本，glyph.db 是 .gitignore 的派生库
+        from guji_manager import cli_db
+        cli_db.git_prepare_workspace(ws)
         return ws
     env.pop("GUJI_WORKSPACE", None)
     reset = {x.strip() for x in os.environ.get("COLLECT_RESET_WS", "").split(",") if x.strip()}

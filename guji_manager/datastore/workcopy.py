@@ -1215,7 +1215,11 @@ def borrow_stores(src, ws_dir: Path, *, cache=None, bucket: str = "main") -> tup
                 sig.append(f"{b.dir_name}:{tag}")
             else:
                 try:
-                    rev, _ = readonly_copy(src, e, branch, (GS,), cache=cache, bucket=bucket)
+                    from . import archived as _arch, gitmode as _gm
+                    if e in _arch.git_books():       # 被借库是书仓书：字形库账本在它的书仓里，中心库没有
+                        rev = "git:" + _gm.lender_copy(e, borrowed_root(e, branch))
+                    else:
+                        rev, _ = readonly_copy(src, e, branch, (GS,), cache=cache, bucket=bucket)
                 except MaterializeError as ex:
                     if WS_ALIAS.get(e, e) in FROZEN_LENDERS:
                         rev = "frozen:" + frozen_lender_copy(src, e, branch, cache=cache, bucket=bucket)

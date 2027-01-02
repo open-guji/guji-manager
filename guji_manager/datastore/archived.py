@@ -93,6 +93,12 @@ def keep_live(books: list[str], conn=None) -> list[str]:
 GIT_SKIP_WHY = "书仓为真源（git 模式），定时任务读不到它的书仓，跳过；请在这本书自己的会话里带书仓跑（12-31 Sheldon：每个会话在自己项目里跑）"
 
 
+def _spec():
+    """jobs.spec（书号／短工作区名表）；晚绑定，免得 datastore 与 jobs 多一个 import 环。"""
+    import importlib
+    return importlib.import_module("guji_manager.jobs.spec")
+
+
 def git_books(conn=None) -> set[str]:
     """中心库 ``db_meta`` 里登记为「书仓为真源」的工作区号（``guji db git-register`` 写的 ``git_ws:<ws>``）；读不到返回空集（照跑）。"""
     try:
@@ -100,4 +106,10 @@ def git_books(conn=None) -> set[str]:
     except (Exception, SystemExit) as e:  # noqa: BLE001 —— 同 load：读不到不能让所有书停摆
         print(f"[archived] 读不到 git 模式登记（{type(e).__name__}: {str(e)[:200]}），照跑", flush=True)
         return set()
-    return {r[0][len("git_ws:"):] for r in rows}
+    out = {r[0][len("git_ws:"):] for r in rows}
+    # 一本书两个名（北行日錄 beixing-guben＝988g7gsqhd 等）：登记了一个，两个都认
+    WS_SHORT_IDS = _spec().WS_SHORT_IDS
+    for alias, real in WS_SHORT_IDS.items():
+        if alias in out or real in out:
+            out |= {alias, real}
+    return out

@@ -451,3 +451,36 @@ def test_ruling_void_git_mode_edits_repo_files(tmp_path, monkeypatch, capsys):
     assert "e1" not in left and "e2" in left
     assert "e1" in (repo / "feedback/lists/u_void/04.jsonl").read_text()
     assert pushed["only"] == ["feedback/lists/u_void/04.jsonl", "feedback/rulings/b1.jsonl"]
+
+
+def test_git_ensure_glyph_db_errors_on_empty_rebuild(tmp_path, monkeypatch):
+    """账本有实例、重建后仍是空库 → 报错停下，不当空库继续；没有 glyph_store 的书什么都不做。"""
+    import subprocess
+    import pytest
+    from guji_manager import cli_db
+    ws = tmp_path / "w"
+    (ws / "output" / "glyph_store" / "instances").mkdir(parents=True)
+    assert cli_db.git_ensure_glyph_db(tmp_path / "none") == {}
+    (ws / "workspace.yaml").write_text("id: w\nstorage: git\n", encoding="utf-8")
+    (ws / "output" / "glyph_store" / "instances" / "v2.jsonl").write_text('{"x":1}\n', encoding="utf-8")
+    subprocess.run(["git", "init", "-q", str(ws)], check=True)
+    from guji_manager.ops import central_glyph
+
+    class H:
+        db_path = ws / "output" / "glyph.db"
+        @staticmethod
+        def rebuild(*a, **k):
+            import sqlite3
+            c = sqlite3.connect(str(H.db_path)); c.execute("create table instances(a)"); c.commit(); c.close()
+            return {}
+    monkeypatch.setattr(central_glyph, "glyph_hooks", lambda d: H)
+    with pytest.raises(SystemExit):
+        cli_db.git_ensure_glyph_db(ws)
+
+
+def test_repo_of_uses_registered_repo_not_d1_dir(monkeypatch):
+    """史記 D1 dir 是老名 sjws、北行是短工作区名：仓名以 WS_REPOS（按书号）为准。"""
+    monkeypatch.delenv(gitmode.TOKEN_ENV, raising=False)
+    assert gitmode.repo_of("988g3f0wsu", "sjws") == "988g3f0wsu-shi-ji-wen-yuan-ge"
+    assert gitmode.repo_of("beixing-guben", "x") == "988g7gsqhd-bei-xing-ri-lu-zhi-bu-zu-zhai"
+    assert gitmode.repo_of("nobook00000", "fallback-dir") == "fallback-dir"       # 都没有才退回 dir

@@ -469,6 +469,66 @@ def actions_ready() -> bool:
     return bool(os.environ.get(TOKEN_ENV))
 
 
+def repo_of(ws_id: str, dir_name: str = "") -> str:
+    """工作区 → 书仓名（``guji-workspace/<仓名>`` 的仓名）。中心库 workspaces.dir 是老目录名（史記 sjws、辽史 ws_liao、
+    脉经 mai-jing、北行日錄带中文…），不等于仓名；以 ``jobs.spec.WS_REPOS``（按书号，短工作区名先换书号）为准，
+    没登记再按书号在组织里找一个以「书号-」开头的仓，都没有才退回 dir_name。"""
+    import importlib
+    SP = importlib.import_module("guji_manager.jobs.spec")        # 晚绑定：不给 datastore 添 import 环
+    r = SP.ws_repo_of(ws_id or "")
+    if r:
+        return r.split("/", 1)[1]
+    bid = SP.repo_book_id(ws_id or "")
+    tok = os.environ.get(TOKEN_ENV)
+    if tok and bid:
+        import json as _j
+        import urllib.request
+        try:
+            for page in range(1, 6):
+                rq = urllib.request.Request(f"https://api.github.com/orgs/{WS_ORG}/repos?per_page=100&page={page}",
+                                            headers={"authorization": f"Bearer {tok}", "user-agent": "guji-manager"})
+                rows = _j.load(urllib.request.urlopen(rq, timeout=30))
+                for x in rows:
+                    if x["name"] == bid or x["name"].startswith(bid + "-"):
+                        return x["name"]
+                if len(rows) < 100:
+                    break
+        except Exception:  # noqa: BLE001 —— 查不到就退回 dir_name
+            pass
+    return dir_name
+
+
+def lender_copy(ws_id: str, root: Path | str, *, paths: tuple[str, ...] = ("output/glyph_store",), org: str = WS_ORG) -> str:
+    """被借的工作区已是书仓书（字形库账本在它的书仓里、中心库没有）：把它书仓的 ``paths`` 稀疏克隆（或拉最新）到 ``root``，
+    当只读借库副本用（``root/output/glyph_store``）。返回书仓 HEAD 的前 10 位（进借库签名，变了才重建 glyph.db）。
+    01-02 朱楓林集借全唐文字形库：借库只认中心库 → 「借到 0 行」，收单停下。"""
+    import base64
+    root = Path(root)
+    repo = repo_of(ws_id)
+    tok = os.environ.get(TOKEN_ENV)
+    cfg = ["-c", "http.https://github.com/.extraheader="]
+    if tok:
+        hdr = "AUTHORIZATION: basic " + base64.b64encode(f"x-access-token:{tok}".encode()).decode()
+        cfg += ["-c", f"http.https://github.com/.extraheader={hdr}"]
+    url = f"https://github.com/{org}/{repo}.git"
+
+    def run(*a, **k):
+        r = subprocess.run(["git", *cfg, *a], capture_output=True, text=True, timeout=1800, **k)
+        if r.returncode:
+            raise GitModeError(f"借库 {ws_id}（书仓 {repo}）{a[0]} 失败：" + (r.stderr or "")[-300:].replace(tok or "\0", "***"))
+        return r.stdout.strip()
+    if not (root / ".git").exists():
+        if root.exists():
+            shutil.rmtree(root)
+        root.parent.mkdir(parents=True, exist_ok=True)
+        run("clone", "-q", "--filter=blob:none", "--sparse", url, str(root))
+        run("-C", str(root), "sparse-checkout", "set", *paths)
+    else:
+        run("-C", str(root), "fetch", "-q", "origin")
+        run("-C", str(root), "reset", "-q", "--hard", "origin/HEAD")
+    return run("-C", str(root), "rev-parse", "HEAD")[:10]
+
+
 def clone_or_pull(ws_dir: Path | str, repo: str, *, org: str = WS_ORG) -> Path:
     """把 ``org/repo`` 克隆（或拉最新）到 ``ws_dir``；令牌只走环境变量，不写进 ``.git/config``。返回 ``ws_dir``。"""
     import base64
