@@ -56,8 +56,27 @@ CLASSES = ("U_RETIRED_REUSED", "BOOK_U_UNLEDGERED", "U_MOVED", "CELL_U_DIFF", "L
            "BOOK_NO_U", "PAGE_BOOK_SHORT_CELL", "FORM_ONLY", "BLANK_CELL", "INK_NO_TEXT", "U_MOVED_OTHER_END")
 
 
+def _git_ledger_root(ws: str, work: Path) -> Path | None:
+    """书仓为真源（git 模式）的书：账在书仓 ``feedback/uid/``、中心库里的行已清，``guji db pull`` 会报「已登记为书仓为真源」。
+    这种书把书仓的 feedback/uid 稀疏克隆（只读）到 work/data/main/<ws>，返回数据根；不是 git 书返回 None。
+    要书仓读令牌（gitmode.TOKEN_ENV）；克隆不了就抛 GitModeError，不退回读中心库的空账（01-01、01-02 每日档后汉书、史記、三国志因此缺数）。"""
+    try:
+        from ..datastore import archived, gitmode
+        if ws not in archived.git_books():
+            return None
+    except Exception:  # noqa: BLE001 —— 读不到登记就按老路走
+        return None
+    root = work / "data" / "main" / ws
+    if not (root / ".git").exists():
+        gitmode.lender_copy(ws, root, paths=("feedback/uid",))
+    return root
+
+
 def pull_ledger(ws: str, vol: str, work: Path) -> Path:
     """拉一册的账到 work/<ws>/；返回数据根（含 feedback/uid/<册>.jsonl）。只读：``guji db pull --only`` 单文件。"""
+    g = _git_ledger_root(ws, work)
+    if g is not None:
+        return g
     wsdir = work / f"ws_{ws}"
     wsdir.mkdir(parents=True, exist_ok=True)
     (wsdir / ".central.json").write_text(json.dumps({"ws": ws, "branch": "main"}), encoding="utf-8")
@@ -71,6 +90,9 @@ def pull_ledger(ws: str, vol: str, work: Path) -> Path:
 
 
 def list_ledger_vols(ws: str, work: Path) -> list[str]:
+    g = _git_ledger_root(ws, work)
+    if g is not None:
+        return sorted(p.stem for p in (g / "feedback" / "uid").glob("*.jsonl"))
     wsdir = work / f"ws_{ws}"
     wsdir.mkdir(parents=True, exist_ok=True)
     (wsdir / ".central.json").write_text(json.dumps({"ws": ws, "branch": "main"}), encoding="utf-8")
