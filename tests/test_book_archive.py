@@ -141,3 +141,54 @@ def test_keep_items_real_connection_shapes(monkeypatch):
         return rows
     monkeypatch.setattr(ba, "_q", q_dict)
     assert ba.keep_items(con, "w1", ["b"]) == {"pi_1426faff3c18", "pi_aaaaaaaaaaaa", "pi_bbbbbbbbbbbb"}
+
+
+class _ByName:
+    """像 D1 Worker 那样按列名收成字典再还原的连接：同名列只剩一个。"""
+    def __init__(self, con):
+        self.con = con
+
+    def execute(self, sql, args=()):
+        cur = self.con.execute(sql, args)
+        names = [d[0] for d in cur.description or []]
+        rows = [tuple({k: v for k, v in zip(names, r)}.values()) for r in cur.fetchall()]
+
+        class C:
+            fetchall = staticmethod(lambda: rows)
+        return C
+
+
+def _void(con, n=3):
+    con.execute("CREATE TABLE decision_void_log (seq INTEGER PRIMARY KEY AUTOINCREMENT, ws TEXT, id TEXT, row_json TEXT, void_by TEXT,"     # 表由 Worker 建
+                " reason TEXT, void_batch TEXT, at TEXT, restored_at TEXT)")
+    con.executemany("INSERT INTO decision_void_log (ws, id, row_json, void_by, reason, void_batch, at) VALUES ('w1', ?, '{}', 'x', 'r', 'b', 't')",
+                    [(f"e{i}",) for i in range(n)])
+
+
+def test_integer_pk_column_survives_by_name_rows(tmp_path):
+    """有 INTEGER PRIMARY KEY 的表：裸 rowid 与那一列同名，按名收行会少一格（12-31 殿本 decision_void_log 少了 seq）。"""
+    con, store = _db(), ba.DirStore(str(tmp_path))
+    _void(con)
+    man = ba.export_book(_ByName(con), "w1", store, "a/w1", books=["b"])
+    _, lines = ba._read_gz(store, "a/w1/decision_void_log.jsonl.gz")
+    assert len(json.loads(lines[0])) == len(man["decision_void_log"]["cols"])
+
+
+def test_old_archive_missing_pk_restores_once(tmp_path, monkeypatch):
+    con, store = _db(), ba.DirStore(str(tmp_path))
+    _void(con)
+    real = ba._cols
+    monkeypatch.setattr(ba, "_cols", lambda c, t: [x for x in real(c, t) if not (t == "decision_void_log" and x == "seq")])
+    ba.export_book(con, "w1", store, "a/w1", books=["b"])
+    monkeypatch.undo()
+    f = tmp_path / "a/w1/manifest.json"                               # 旧归档：行里少一列、manifest 照写全列
+    man = json.loads(f.read_text())
+    man["decision_void_log"]["cols"] = real(con, "decision_void_log")
+    f.write_text(json.dumps(man))
+    con.execute("DELETE FROM decision_void_log")
+    for _ in range(2):                                                # 重复跑不重复插
+        assert set(ba.restore_book(con, store, "a/w1").values()) == {"ok"}
+        assert [r[0] for r in con.execute("SELECT id FROM decision_void_log ORDER BY seq")] == ["e0", "e1", "e2"]
+    con.execute("DELETE FROM decision_void_log WHERE id = 'e1'")
+    with pytest.raises(ValueError, match="不恢复"):
+        ba.restore_book(con, store, "a/w1")

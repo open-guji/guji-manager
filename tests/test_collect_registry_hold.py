@@ -20,7 +20,7 @@ def test_real_registry_holds_mai_jing_and_sanguozhi_vols():
     got = registry_held_vols("99k3i35yww", ["1", "2", "3", "4", "5", "6", "7"])
     assert set(got) == {"1", "2", "3", "4", "5", "6"}
     got = registry_held_vols("988g44mdch", ["01", "02", "03", "06", "07", "11", "13", "14"])
-    assert set(got) == {"01", "02", "07", "13"}     # 01-01 10:16Z：03 05 06 08 09 10 11 14 已入账放开
+    assert set(got) == {"01", "02", "07"}     # 01-01 10:16Z：03 05 06 08 09 10 11 14 已入账放开；22:00Z 13 入账读回一致放开
     assert set(registry_held_vols("988g25ri0x", ["01", "03"])) == set()
 
 

@@ -302,6 +302,7 @@
   "GUJI_ZITOOLS_CACHE"
  ],
  "allowed": {
+  "GUJI_READ_PROGRESS": {"class": "运行层", "用途": "=0 关掉标 main 后的识字遥测读数（eval/read_progress.py，缺省开；只给看板与 SCADA 用，出错不挡标 main）"},
   "GUJI_JOBS_TORCH_PIN": {
    "class": "运行层",
    "用途": "执行机缺 torch 时补装的版本号（jobs/runner.py，缺省 2.15.0）；装环境用，不是行为开关"

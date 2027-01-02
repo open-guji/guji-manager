@@ -1,0 +1,2 @@
+- PATCH（2027-01-01，CV3）：`guji bench` 在 git 模式书仓（全唐文、史記）上补建 `output/glyph.db`。以前 `db pull` 不建库，没钉版的基准读到空库、钉版建库报 no such table，read-3a-sim／nearform／e2e／openset 全跑不成。只动缺的、空的、或 bench 自己建的库，本机已有内容的库不碰。
+- PATCH（2027-01-01，CV3）：标 main 后自动把这册的识字遥测写进 `progress_metric`（`eval/read_progress.on_promote`，钩子组 `guji.post_promote`）。以前只能手跑，十天只写过一次。只给看板与 SCADA 用，出错不挡标 main；`GUJI_READ_PROGRESS=0` 关。

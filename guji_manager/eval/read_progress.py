@@ -2,9 +2,10 @@
 
     python -m guji_manager.eval.read_progress <产物根>/<册> --book <书 id> --vol <册> [--pages 1,2] [--write]
 
+平时不用手跑：标 main 后由钩子 ``on_promote`` 自动写（2027-01-01）。
 缺省只打印要写的行；`--write` 才写中心库（`_cv.connect`，要 GUJI_DATA_TOKEN 类令牌）。
 数由 cv `eval/read_stats.read_stats`（纯函数，读已有产物，不重跑任何步）算，这里只补 label、登记 section、写库。
-section＝`read_3a`、`read_3b`、`read_3c`、`read_3d`、`read_3e`、`read_final`、`read_lib`（write 时全部登记进 progress.section，owner＝cv3）；3e、lib 的键 read_stats 还没出；writer＝`cv3`；每册每键一行，重写覆盖。
+section＝`read_3a`、`read_3b`、`read_3c`、`read_3d`、`read_3e`、`read_final`、`read_lib`（write 时全部登记进 progress.section，owner＝cv3）；writer＝`cv3`；每册每键一行，重写覆盖。
 比率是 0–1 小数（bench 结果里多是百分数，别混）。**只是看板与 SCADA 取数用，不影响产物与文本。**
 """
 from __future__ import annotations
@@ -62,6 +63,41 @@ def write(rs: list[tuple]) -> int:
                          (book, vol, sec, key, label, value, unit, WHO, text,
                           json.dumps(detail, ensure_ascii=False) if detail else None, sort))
     return len(rs)
+
+
+#: read_stats 要读的步（参校字给 3a 算「same 与参校不符率」）
+STEPS = ["glyph_match", "align_ref", "glyph_near", "glyph_candidate", "cell_traits", "glyph_vis", "glyph_analyzer", "char_index", "cell_shrink"]
+
+
+def from_pack(book: str, label: str, ws: str | None, *, do_write: bool = True) -> list[tuple]:
+    """取这份包（只解识字几步到临时目录）→ 算遥测 →（缺省）写中心库。返回写的行。"""
+    import tempfile
+    from .._cv import eval_read_stats
+    from ..datastore.packs import fetch_products
+    from ..online_lists import ident
+    bid, vol = ident(book, ws)
+    if not bid or not vol:
+        raise ValueError(f"认不出 {book} 的书 id／册号")
+    with tempfile.TemporaryDirectory(prefix="guji-read-progress-") as td:
+        fetch_products(book, Path(td), label, steps=STEPS)
+        rs = rows(eval_read_stats.read_stats(Path(td) / book), bid, str(vol))
+    if do_write and rs:
+        write(rs)
+    return rs
+
+
+def on_promote(book: str, label: str, ws: str | None = None) -> None:
+    """标 main 后把这册的识字遥测写进 progress_metric（入口点组 ``guji.post_promote``；2026-12-21 起只能手跑，到 2027-01-01 只写过
+    一次 25 行）。只给看板与 SCADA 用：出什么错都只提示，不挡标 main。``GUJI_READ_PROGRESS=0`` 关。"""
+    import os
+    import sys
+    if os.environ.get("GUJI_READ_PROGRESS", "1") == "0":
+        return
+    try:
+        n = len(from_pack(book, label, ws))
+        print(f"识字遥测：{book} 写了 {n} 个数", file=sys.stderr)
+    except (Exception, SystemExit) as e:  # noqa: BLE001
+        print(f"⚠ 识字遥测没写（{book} {label}；标 main 不受影响）：{type(e).__name__}: {e}", file=sys.stderr)
 
 
 def main(argv=None) -> int:

@@ -1,0 +1,1 @@
+- PATCH（1-01，Sheldon-C）：collect-all 推 guji-workspace 书仓改用 PERSONAL_PROFILE_TOKEN（GH_FULL_ACCESS_TOKEN 对该组织只读，git 模式书收单结果推不上去、康熙卡在「有提交没推上去」）。

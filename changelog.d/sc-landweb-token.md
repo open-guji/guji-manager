@@ -1,0 +1,1 @@
+- PATCH（1-01，Sheldon-C）：land-web workflow 备好 GUJI_WORKSPACE_TOKEN（PERSONAL_PROFILE_TOKEN）；land_web_loop 对 git 书仍整本跳过，未开启。

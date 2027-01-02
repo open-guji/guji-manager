@@ -601,7 +601,9 @@ def central(ws: Path, dh: Path, glyph: bool, info: dict | None = None) -> Path:
     from .._cv import central_marker
     m = central_marker(ws)
     if not m:
-        return ws                                          # 没迁中心库的旧工作区：数据就在工作区里
+        if glyph:
+            _git_glyph_db(ws, dh, info)                    # git 模式的书仓：db pull 不建 glyph.db，这里补
+        return ws                                          # 没迁中心库的旧工作区、git 模式书仓：数据就在工作区里
     cmd = [guji_exe(), "db", "pull", "-w", str(ws)]
     if not glyph:
         cmd += ["--no-rebuild", "--no-glyph"] + [x for p in LIGHT_EXCLUDE for x in ("--exclude", p)]
@@ -666,6 +668,68 @@ def central(ws: Path, dh: Path, glyph: bool, info: dict | None = None) -> Path:
     if info is not None:
         info.update(_pull_stats(r.stdout))
     return bd
+
+
+#: git 模式书仓里 bench 建的 glyph.db 旁边记一份来源（`output/*` 不进 git）；有这份记录才算 bench 自己建的、能重建
+GIT_GLYPH_MARK = ".glyph-db-bench.json"
+
+
+def _git_glyph_db(ws: Path, dh: Path, info: dict | None = None) -> None:
+    """git 模式（``storage: git``）的书仓：``guji db pull`` 只拉仓，不建 `output/glyph.db`。不补的话，没钉版的 bench 读到空库，
+    钉版建库也在拷字体域那步报 no such table（2027-01-01 全唐文 read-3a-sim／nearform、史記 read-3a-e2e）。
+
+    缺库或空库就按书仓的 `output/glyph_store` 重建；以前由 bench 建的、真源又变了也重建。已有内容而不是 bench 建的库
+    （``--ws`` 用的本机常用副本）绝不动：里面可能有没导出的改动。"""
+    from ..datastore import gitmode
+    store = Path(ws) / "output" / "glyph_store"
+    if not gitmode.is_git_mode(ws) or not store.is_dir():
+        return
+    from ..datastore.workcopy import borrow_entries
+    db, mark = Path(ws) / "output" / "glyph.db", Path(ws) / "output" / GIT_GLYPH_MARK
+    borrow = borrow_entries(ws)
+    sig = _store_sig(store) + (":" + json.dumps(borrow, ensure_ascii=False, sort_keys=True, default=str) if borrow else "")
+    try:
+        was = json.loads(mark.read_text(encoding="utf-8")).get("sig")
+    except (OSError, ValueError, AttributeError):
+        was = None
+    if _db_has_glyphs(db) and was in (None, sig):
+        return
+    e = {**os.environ, "GUJI_DATA_HOME": str(dh), "GUJI_WORKSPACE": str(ws), "PYTHONIOENCODING": "utf-8",
+         "GUJI_CACHE_DIR": str(_pull_cache_dir()), "GUJI_GLYPH_DB": str(db)}
+    db.parent.mkdir(parents=True, exist_ok=True)
+    mark.write_text(json.dumps({"sig": "building"}), encoding="utf-8")        # 先记是 bench 在建：中途被杀留下的半个库下次能认出来重建
+    cmds = [[guji_exe(), "db", "pull", "-w", str(ws)]] if borrow else []      # 借库的只读副本要先拉
+    cmds.append([guji_exe(), "glyph-db", "rebuild", "--no-replay", "-w", str(ws), "--store", str(store)])
+    for cmd in cmds:
+        r = subprocess.run(cmd, env=e, capture_output=True, text=True)
+        if r.returncode:
+            raise Missing("glyph_lib", f"git 书仓重建 glyph.db 失败：{(r.stderr or r.stdout).strip()[-300:]}",
+                          f"手动跑 {' '.join(cmd[1:])} 看报错")
+    mark.write_text(json.dumps({"sig": sig}), encoding="utf-8")
+    if info is not None:
+        info["git_glyph_db"] = "rebuilt"
+
+
+def _store_sig(store: Path) -> str:
+    """字形库真源的内容签名：所有账本文件（刻例图按名字就够，名字随实例走）。"""
+    h = hashlib.sha256()
+    for f in sorted(p for p in store.rglob("*") if p.is_file()):
+        h.update(f.relative_to(store).as_posix().encode("utf-8"))
+        if f.suffix == ".jsonl":
+            h.update(hashlib.sha256(f.read_bytes()).digest())
+    return h.hexdigest()[:16]
+
+
+def _db_has_glyphs(db: Path) -> bool:
+    import sqlite3
+    from contextlib import closing
+    if not db.is_file():
+        return False
+    try:
+        with closing(sqlite3.connect(f"file:{db}?mode=ro", uri=True)) as c:
+            return c.execute("SELECT 1 FROM instances LIMIT 1").fetchone() is not None
+    except sqlite3.DatabaseError:
+        return False
 
 
 def stale_books(data: Path, ws: str) -> list[str]:
