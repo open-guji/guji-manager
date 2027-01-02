@@ -4,9 +4,13 @@
 
 ## [Unreleased]
 
-## [0.8.257] - 测试中
+## [0.8.259] - 测试中
 
 - PATCH（01-02，GM）：收单矩阵加康熙 988mhdsvsz、陈书 988g65z4zr（书仓模式，v0.8.254/255 下收过，参数 --no-ai）；全唐文、全上古文、史記、朱楓林集暂不在矩阵。
+
+## [0.8.258] - 测试中
+
+- PATCH（01-02，书仓）：`ruling_void` 对 git 书改读书仓 rulings／events 文件，实删＝改文件＋u_void 留档＋提交推送（text_decision 按设计仍在 D1 一并撤）；`central_gc` 不列书仓为真源的书的包（保留依据在书仓里）；删掉已停用的重算循环（recompute workflow、`guji recompute`、recompute 的 cli／loop／plan／ledger／nochange 及 triggers 里读中心库 changes 的扫描、收单里按重算账排除册的一步）和三个读中心库 events 的一次性回填命令行（level_backfill／ai_ctx_backfill／human_ctx_backfill 的 main；纯函数留着）。git 历史里可找回。
 
 ## [0.8.256] - 测试中
 

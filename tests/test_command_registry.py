@@ -15,7 +15,7 @@ SNAPSHOT = {
     "freeze", "exclusion-lift", "glyph-db", "glyphlib", "gold", "groups", "human-conflicts", "iterate", "job", "land", "land-web", "fmt-land", "decision", "launch",
     "live-check", "model", "near-wenyi", "jiaoji", "new", "new-book", "online-lists", "opinions", "output", "page-edges", "page-zero-check", "cell", "pagekinds-detect", "pagekinds", "pair-attr", "pending",
     "pending-parity", "pending-settle", "pending-stats", "perf", "pins-ingest", "pins-sample", "pinstate", "product",
-    "products", "progress", "progress-sync", "promote", "pua-table", "punct", "publish-batch", "recheck", "recompute",
+    "products", "progress", "progress-sync", "promote", "pua-table", "punct", "publish-batch", "recheck",
     "recut-precheck", "refvotes", "rekey-cells", "rerun", "review-pages", "round-check", "rulings-hits", "seg", "snap",
     "source", "stage-export", "start", "suggest", "swap", "text", "triage", "uid", "vol-key", "wenyi-batch", "wenyi-from-events", "basis-supplement", "pair-clf-watch",
 }

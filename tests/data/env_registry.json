@@ -2,7 +2,6 @@
  "_说明": "GUJI_* 环境变量准入基线（GM4 12-27）：legacy 只许减；allowed 是非行为类（写 class 和用途）；dynamic 是已知的拼接前缀。规则见 tests/test_env_registry.py。 allow_new＝确需新增的临时开关（reason、expires、maps_to 必填）。",
  "legacy": [
   "GUJI_NO_BOOK_NORM",
-  "GUJI_RECOMPUTE_SKIP_V01",
   "GUJI_AUTO_ADMIT_STALE_GUARD",
   "GUJI_NO_REF_SEG",
   "GUJI_AI_EXCLUDE",
@@ -212,9 +211,7 @@
   "GUJI_PROVENANCE",
   "GUJI_PULL_EXCLUDE",
   "GUJI_PUSH_REGCHECK",
-  "GUJI_RECOMPUTE_KINDS",
   "GUJI_RECOMPUTE_LEVEL",
-  "GUJI_RECOMPUTE_VOLS",
   "GUJI_REF_DIFF",
   "GUJI_REF_DIFF_OFF_BOOKS",
   "GUJI_REF_EMPTY",

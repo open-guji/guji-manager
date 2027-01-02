@@ -383,6 +383,106 @@ def _human_exemplars_on(cur, ws: str, ids: list[str], reason: str = "", by: str 
     return out
 
 
+def repo_files(repo, kind: str, vols=()) -> dict[str, bytes]:
+    """书仓里这类事件的全部 jsonl（``feedback/rulings/`` 或 ``feedback/events/``）、要写留档的册的 u_void 文件、workspace.yaml。"""
+    from pathlib import Path
+    repo = Path(repo)
+    out: dict[str, bytes] = {}
+    base = repo / KINDS[kind][0]
+    if base.is_dir():
+        for f in sorted(base.glob("*.jsonl")):
+            out[f.relative_to(repo).as_posix()] = f.read_bytes()
+    for v in sorted(vols):
+        f = repo / f"{U_VOID}{v}.jsonl"
+        if f.is_file():
+            out[f.relative_to(repo).as_posix()] = f.read_bytes()
+    out["workspace.yaml"] = (repo / "workspace.yaml").read_bytes()
+    return out
+
+
+def _main_git(args, ws: str, repo, id_set, us) -> None:
+    """书仓为真源的书：读书仓里的 rulings／events 文件算清单，实删＝改这些文件＋追加 u_void 留档、提交推送。
+    text_decision（读者网站的单字决定）按设计留在 D1，撤 confirm 时仍连带撤那一侧。"""
+    import os
+    import sys
+    import time
+    from pathlib import Path
+
+    from . import gitmode
+    from .importer import APPROVE_VOIDS_ENV
+
+    repo = Path(repo)
+    vols = {k.split(":", 1)[0] for k in args.key if ":" in k} | {v for v, _ in us}
+    files = repo_files(repo, args.kind, vols)
+    p = plan(files, args.key, us, args.char, args.kind, args.batch, ids=id_set)
+    if id_set is not None:                                   # 按 id 撤：册从命中的事件里取
+        vols = {(r["event"].get("payload") or {}).get("book") or (_vol(r["key"]) or "") for r in p["drop"]} - {""}
+        files.update(repo_files(repo, args.kind, vols))
+        p = plan(files, args.key, us, args.char, args.kind, args.batch, ids=id_set)
+    dec_only: list[dict] = []
+    if args.kind == "confirm" and id_set is None:
+        pd = plan(decision_files(ws, vols), args.key, us, args.char, "confirm", args.batch)
+        have = {r["id"] for r in p["drop"]}
+        dec_only = [r for r in pd["drop"] if r["id"] not in have]
+        p["unmatched"] = [k for k in p["unmatched"] if k in pd["unmatched"]]
+        p["wrong_char"] = p["wrong_char"] + [w for w in pd["wrong_char"] if w not in p["wrong_char"]]
+    all_drop = p["drop"] + dec_only
+    human = [r for r in all_drop if r["human"]]
+    fp = fingerprint(ws, human) if human else None
+    approved = bool(human) and (args.approve_voids or os.environ.get(APPROVE_VOIDS_ENV, "")).strip() == fp
+    rep = {"ws": ws, "mode": "git", "repo": str(repo), "drop": len(all_drop), "drop_in_events": len(p["drop"]),
+           "drop_in_text_decision": len(dec_only), "drop_linked_supplements": sum(1 for r in all_drop if r.get("linked")),
+           "unmatched": p["unmatched"], "wrong_char": p["wrong_char"],
+           "human": {"n": len(human), "fingerprint": fp, "approved": approved} if human else None,
+           "rows": [{k: r.get(k) for k in ("path", "id", "key", "u", "char", "model", "batch", "human", "linked")} for r in all_drop]}
+    if human and not approved:
+        rep["refused"] = (f"命中 {len(human)} 条人判裁定：缺省只作废模型裁定。清单给用户看、点头后带 --approve-voids {fp} 再跑")
+    if all_drop and args.kind == "confirm":
+        from .._cv import connect
+        orph = orphan_cells(connect().cursor(), ws, all_drop)          # 待审卡／text_decision 按设计留 D1
+        if orph:
+            rep["无卡孤格"] = {"n": len(orph), "cells": [f"{o['key']}(u{o['u']})" for o in orph[:50]]}
+            if args.apply and not args.allow_orphan and not rep.get("refused"):
+                rep["refused"] = (f"撤完有 {len(orph)} 格没有开着的待审卡、也没有别的有效裁定（会没人管）：先给它们开卡，或确认另有人管后加 --allow-orphan")
+    bulk = bulk_refusal(ws, all_drop, args.confirm_bulk)
+    if bulk:
+        rep["bulk"] = {"cells": len({r.get("key") for r in all_drop}), "token": bulk_token(ws, all_drop)}
+        if args.apply and not rep.get("refused"):
+            rep["refused"] = bulk
+    dcl = None
+    void_ids = sorted(id_set) if id_set is not None else [r["id"] for r in all_drop]
+    if args.kind == "confirm" and void_ids and not rep.get("refused"):
+        from ..decisions_client import DecisionsClient
+        dcl = DecisionsClient()
+        rep["decision_void"] = {"matched": dcl.void(ws, ids=void_ids[:5000], dry_run=True).get("matched"), "dry_run": True}
+    if all_drop and not rep.get("refused"):
+        aud = audit_files(files, all_drop, by=args.by, reason=args.audit_reason,
+                          at=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), stream=KINDS[args.kind][1])
+        changed = {**p["changed"], **aud}
+        rep["files"] = sorted(changed)
+        if args.apply:
+            for path, b in changed.items():
+                f = repo / path
+                f.parent.mkdir(parents=True, exist_ok=True)
+                f.write_bytes(b)
+            rep["push"] = gitmode.push(repo, only=sorted(changed), message=f"ruling_void：撤 {len(all_drop)} 条 {args.kind}（{args.by}）：{args.reason[:60]}")
+    if dcl is not None and args.apply:
+        done = {"matched": 0, "deleted": 0}
+        for i in range(0, len(void_ids), 5000):
+            j = dcl.void(ws, ids=void_ids[i:i + 5000], dry_run=False, by=args.by, reason=args.reason, ticket=args.ticket, approval=args.approval)
+            done["matched"] += j.get("matched", 0)
+            done["deleted"] += j.get("deleted", 0)
+            if j.get("void_batch"):
+                done.setdefault("void_batch", []).append(j["void_batch"])
+        rep["decision_void"] = done
+        rep["提醒"] = "text_decision 已撤；各机本地 decisions/ 缓存要跑 `guji decision pull <ws> --full` 才会剔掉旧行"
+    rep["applied"] = bool(args.apply and (all_drop or void_ids) and not rep.get("refused"))
+    json.dump(rep, sys.stdout, ensure_ascii=False, indent=1, default=str)
+    print()
+    if args.apply and rep.get("refused"):
+        raise SystemExit(2)
+
+
 def main(argv=None) -> None:
     import argparse
     import os
@@ -446,6 +546,10 @@ def main(argv=None) -> None:
         raise SystemExit("至少给一个 --key 或 --u（或 --ids-file）")
     us = [parse_u(s) for s in args.u]
     ws = args.ws
+    from . import gitmode
+    repo = gitmode.local_repo(ws)
+    if repo is not None:                       # 书仓为真源：作废＝改书仓文件＋留档，提交推送（01-02）
+        return _main_git(args, ws, repo, id_set, us)
     conn = connect()
     src = SqlSource(conn)
     if id_set is not None:

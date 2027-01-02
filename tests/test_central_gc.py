@@ -142,3 +142,35 @@ def test_cord_refs_keep_and_unreadable_vol(tmp_path):
     drop2 = G.plan({k: mk(*k) for k in packs}, {}, {"freeze": set(), "online": {}, "jobs": set(), "cord": None},
                    now=datetime(2026, 12, 22, tzinfo=timezone.utc))
     assert drop2 == []                                                # 读不到 cord：全留
+
+
+def test_main_skips_git_books(monkeypatch, capsys):
+    """书仓为真源的书的保留依据（冻结记录、线上单）在书仓里：gc 不列它们的包，免得当成没人引用。"""
+    import guji_manager.central_gc as G
+    P = G.Pack
+    packs = {("wsG", "01", "a"): P("wsG", "01", "a"), ("wsD", "01", "b"): P("wsD", "01", "b")}
+    monkeypatch.setattr(G, "_src", lambda write=False: object())
+    monkeypatch.setattr(G, "list_packs", lambda src, ws=None: (packs, {("wsG", "01"): ["a"], ("wsD", "01"): ["b"]}))
+    seen = {}
+    monkeypatch.setattr(G, "read_manifests", lambda src, p: seen.update(packs=sorted(p)))
+    monkeypatch.setattr(G, "db_refs", lambda conn, ws=None: {})
+    monkeypatch.setattr(G, "bench_snapshot_refs", lambda: {})
+    monkeypatch.setattr(G, "cord_refs", lambda bt: {})
+    monkeypatch.setattr(G, "plan", lambda *a, **k: [])
+
+    class Cur:
+        def execute(self, sql, params=None): pass
+        def fetchall(self): return [("git_ws:wsG",)]
+
+    class Conn:
+        def __enter__(self): return self
+        def __exit__(self, *a): pass
+        def cursor(self): return Cur()
+
+    import guji_manager._cv as CV
+    monkeypatch.setattr(CV, "connect", lambda *a, **k: Conn())
+    try:
+        G.main([])
+    except SystemExit:
+        pass
+    assert seen["packs"] == [("wsD", "01", "b")]
