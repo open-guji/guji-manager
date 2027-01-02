@@ -73,3 +73,37 @@ def test_borrow_behind():
     ws = ["glyphlib-qkp-v1", "glyphlib-wyg-v1", "glyphlib-wenyuange-v2", "988x"]
     assert borrow_behind(["glyphlib-wyg-v1"], ws) == [("glyphlib-wyg-v1", "glyphlib-wenyuange-v2")]      # 改过名的族算同一条版本线
     assert borrow_behind(["glyphlib-qkp-v1", "glyphlib-wenyuange-v2", "995ejelvk0"], ws) == []
+
+
+def _sc(cells):
+    return [("988x", "05", "read_3a", "strong_conflict", "", len(cells), "count", None, {"cells": cells} if cells else None, 110)]
+
+
+def test_new_conflicts_only_unregistered():
+    """登记过的错字嫌疑不再报；同一格换了定字、换了库首位算新的；没有嫌疑写 0。"""
+    from guji_manager.eval.read_progress import new_conflicts
+    cells = [["05:1:1:1", "十", "千", 0.99], ["05:1:1:2", "玉", "王", 0.98], ["05:1:1:3", "分", "公", 0.99]]
+    r = new_conflicts(_sc(cells), {("05:1:1:1", "十", "千"), ("05:1:1:2", "王", "玉")})
+    assert r[3] == "strong_conflict_new" and r[5] == 2 and [c[0] for c in r[8]["cells"]] == ["05:1:1:2", "05:1:1:3"]
+    assert "05:1:1:3 定分 库公" in r[7]
+    assert new_conflicts(_sc([]), set())[5] == 0
+    assert new_conflicts([], set()) is None
+
+
+def test_ack_merges(monkeypatch):
+    from guji_manager.eval import read_progress as RP
+    wrote = []
+    monkeypatch.setattr(RP, "_seen", lambda *a: {("05:1:1:1", "十", "千")})
+    monkeypatch.setattr(RP, "write", lambda rs: wrote.extend(rs))
+    row = RP.ack("988x", "05", [["05:1:1:1", "十", "千", 0.99], ["05:1:1:3", "分", "公", 0.99]], "cv3")
+    assert wrote[0] == row and wrote[1][3] == "strong_conflict_new" and wrote[1][5] == 0 and row[3] == "strong_conflict_seen" and row[5] == 2
+
+
+def test_from_pack_reports_new(monkeypatch, tmp_path, capsys):
+    RP, wrote = _wire(monkeypatch, tmp_path, lambda *a, **k: None)
+    monkeypatch.setattr("guji_manager._cv.eval_read_stats", S(read_stats=lambda d: {
+        ("read_3a", "strong_conflict"): S(value=1, unit="count", text="", detail={"cells": [["05:1:1:3", "分", "公", 0.99]]})}), raising=False)
+    monkeypatch.setattr(RP, "_seen", lambda *a: set())
+    RP.on_promote("05", "lbl", "/ws")
+    assert {r[3]: r[5] for r in wrote} == {"strong_conflict": 1, "strong_conflict_new": 1}
+    assert "新出现 1 处错字嫌疑" in capsys.readouterr().err

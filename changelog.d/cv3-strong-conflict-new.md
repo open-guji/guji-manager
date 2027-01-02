@@ -1,0 +1,1 @@
+- PATCH（2027-01-01，CV3；用户要求「确保长期修复」）：标 main 后的识字遥测加一道「新错字」提醒。整理本的字盖掉图上字这类错（当天全库查出 104 处）以后再出现，会以 `read_3a.strong_conflict_new` 报出来：字形库很有把握认另一字、又没登记过的格，命令行当场点名，SCADA 出提醒。看完图后 `python -m guji_manager.eval.read_progress <产物根>/<册> --book … --vol … --ack <批次>` 登记（写 `read_3a.strong_conflict_seen`），不再重复报。现有的格已按 2027-01-01 的全库扫描登记为底账；晋書、宋書不登，等重跑后头一次标 main 会全部列出。
