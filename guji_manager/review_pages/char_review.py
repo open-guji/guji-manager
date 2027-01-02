@@ -182,6 +182,18 @@ def _review_boxes(book: str, cids: list[str]) -> tuple[dict[str, dict], list[str
                     "source": "char_review", **({"cells_sha": sha} if sha else {})}
     return out, miss
 
+def check_human_refs(raw) -> list[str]:
+    """``--human-ref`` 的凭据串：逗号／空格分隔，每项要是用户原话消息号 ``cmsg_…``、Jira 票 ``GUJI-n`` 或原始点选事件号 ``evt_…``
+    （同 ``decisions_client`` 的 ``extra.human_ref`` 口径，只验格式、不核真伪）。格式不对直接 SystemExit，不悄悄丢。"""
+    import re as _re
+    from .. import decisions_client as dc
+    refs = [x for x in _re.split(r"[,\s]+", str(raw or "")) if x]
+    bad = [x for x in refs if not (dc._HUMAN_REF.match(x) or dc._EVT_REF.match(x))]
+    if bad:
+        sys.exit(f"--human-ref 只认用户原话消息号（cmsg_…）、Jira 票（GUJI-n）或原始点选事件号（evt_…）：{bad[:3]} 不合格")
+    return refs
+
+
 def cmd_ingest(a) -> None:
     res = json.load(open(a.result, encoding="utf-8"))
     if not os.environ.get("GUJI_WORKSPACE"):
@@ -193,6 +205,11 @@ def cmd_ingest(a) -> None:
         sys.exit("ingest 要 --reviewer <审查人账号>：裁定事件的 payload.by 必填（人在页上点确认，算人裁）")
     book = res["book"]
     bad = set(res.get("bad", []))
+    refs = check_human_refs(getattr(a, "human_ref", None))
+    extra_prov = {"human_ref": refs[0] if len(refs) == 1 else refs} if refs else {}     # 落到 text_decision 行的 extra.human_ref（人裁级凭据）
+    if a.level == "human" and not refs:
+        print("⚠ 没带 --human-ref：人裁级写入会缺凭据（extra.human_ref＝用户原话消息号 cmsg_… 或 Jira 票 GUJI-n）。"
+              "本人显示名只告警；非本人账号 2027-01-11 起中心库拒写。建议补上 --human-ref", file=sys.stderr)
     log = EventLog()
     base = log.latest_seq(a.batch) + 1
     evs = []
@@ -213,7 +230,8 @@ def cmd_ingest(a) -> None:
                                           page=int(page), col=int(col), slot=int(m.group(1)),
                                           anchor={**anchor, **boxes.get(cid, {})}),
                               {"v": "confirm", "shape": ch, "source": "char_review",
-                               **provenance(a.level, a.reviewer, "console" if a.level == "human" else "vision")},
+                               **provenance(a.level, a.reviewer, "console" if a.level == "human" else "vision"),
+                               **(extra_prov if a.level == "human" else {})},
                               reviewer=a.reviewer,
                               actor="user" if a.level == "human" else "model"))     # AI 级写 actor=model，不再冒充 user（CV0 12-22：字貫 5.7 万条）
     if a.level == "ai":
@@ -351,5 +369,7 @@ def main(argv=None) -> None:
     p.add_argument("--dry-run", action="store_true")
     p.add_argument("--level", choices=["human", "ai"], default="human", help="ai＝AI 按 1 倍图＋上下文预判（--reviewer 写 AI 名，如 claude-KX）；12-04 规矩：人标页前先 AI 预判")
     p.add_argument("--allow-no-box", action="store_true", help="本机产物里找不到格框也照写（不推荐：重切后判 unanchored）")
+    p.add_argument("--human-ref", default=None, help="人裁凭据：用户原话消息号 cmsg_…、Jira 票 GUJI-n 或原始点选事件号 evt_…（逗号分隔可多个）；"
+                   "写进每条人裁的 payload.human_ref → text_decision 行 extra.human_ref。level=human 不带会提示缺凭据")
     a = ap.parse_args(argv)
     {"sheet": cmd_sheet, "pull": cmd_pull, "pull-card": cmd_pull_card, "ingest": cmd_ingest}[a.cmd](a)
