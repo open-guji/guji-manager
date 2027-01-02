@@ -37,7 +37,7 @@ STEPS: dict[str, tuple[str, str, tuple[str, ...]]] = {
         "job", "rerun", "cache", "products", "product", "snapshot",
         "seg", "round-check", "close-check", "progress", "iterate", "collate",
         "glyph-db", "recheck", "triage", "rare", "variants", "pua-table",
-        "groups", "promote", "pair-attr", "model", "font", "recompute", "family", "cut-health", "juanti-check",
+        "groups", "promote", "pair-attr", "model", "font", "family", "cut-health", "juanti-check",
     )),
     "text": ("第三步 文意与知识", "3a 文意判形近字、3b 标点、3c 专名、3d 验收出 v0.1 上网", (
         "stage-export", "final-review", "rulings-hits", "ctx-ruling", "wenyi-batch", "wenyi-from-events", "near-wenyi", "jiaoji", "crops", "cluster", "punct", "entity", "launch",
@@ -82,7 +82,6 @@ PASSTHROUGH: dict[str, tuple[str, str]] = {
     "online-lists": ("guji_manager.online_lists:main", "线上待审单：出单、体检（--audit）、同步"),
     "datastore": ("guji_manager.datastore.__main__:main", "中心库底层：schema、导入、核对、备份"),
     "family": ("guji_manager.family_cmd:main", "形近字族流水（cluster→name-page→train→register，薄包装 family_flow.py）"),
-    "recompute": ("guji_manager.recompute.cli:main", "钉子与裁定落库后自动重算：状态、排除名单、出单（开关缺省关）"),
     "cluster": ("guji_manager.text_cluster:main", "按字图重聚类＋对库刻例：crops 之后出「每簇一卡」的 char_card 清单（少见字头待审格新流程，QTW 12-21）"),
     "punct": ("guji_manager.text_sample:punct_main", "3b 标点：sample 抽样清单／record 记验收（Wilson 上界写顶层 review）／check 机检"),
     "entity": ("guji_manager.text_sample:entity_main", "3c 专名：按类型抽样、记验收、机检（同 punct）"),
