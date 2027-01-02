@@ -43,6 +43,7 @@ env:
   GUJI_DB_NO_GLYPH: "1"   # 12-24 GM2 急件：汉书 26/52、史記、康熙整簇点选的册，not_gold 修好（GM2 通知版本号）前不让事件消费进字形库；db push/sync 一概不碰字形库。恢复=GM2 通知新版本后去掉这行
   GUJI_OWNER_IDS: ${{ secrets.GUJI_OWNER_IDS }}   # 本人名单（可选覆盖，见 owner_ids；没设时用程序内置名单）
   CV_TAG: v0.12.67   # 01-02 08Z 升 0.12.55→0.12.67（0.12.64 起 cv 认书仓模式借库：康熙、朱楓林集、脉经借全唐文字形库在 0.12.55 下报「借库要求 scope 但没有 admissions.jsonl」；0.12.67 试跑三本全过 run 53252788266）。退路＝改回 v0.12.55。原注：12-31 GM 升：0.12.44 没有 glyph_instances.u 列，史記冷缓存拉库失败（import 23061，CV0 来信 #307 同意）。干跑和 0.12.44 无差异。退路＝改回 v0.12.44
+  GUJI_ALLOW_OLD_PAGE_SYNTAX: ${{ inputs.cv_tag != '' && '1' || '' }}   # 01-02 page_layout 过渡：只有试跑指定了 cv_tag（要比较新版 cv）才开兼容开关；定时收单不开（cv 升到认 page_layout 的版本后再改成常开，迁完删）
   GUJI_CTX_MODEL_REQUIRED: "1"   # 文意模型闸：缺模型就红，不放行
   GUJI_ACTOR: GM4
   GUJI_DATA_URL: https://data.open-guji.com
