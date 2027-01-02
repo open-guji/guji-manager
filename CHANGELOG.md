@@ -4,6 +4,10 @@
 
 ## [Unreleased]
 
+## [0.8.267] - 测试中
+
+- PATCH（01-02，GM）：收单 `CV_TAG` 升 v0.12.71、land-web `CV_TAG` 升 v0.12.71／`MANAGER_TAG` 升 v0.8.266，两处设 `GUJI_ALLOW_OLD_PAGE_SYNTAX=1`（page_layout 过渡，已登记 env_registry，到期 02-15）。退路＝CV_TAG 改回 v0.12.67／v0.12.55 并去掉开关。
+
 ## [0.8.266] - 测试中
 
 - PATCH（CV4 2027-01-01，配 open-guji-cv#3101）：补异体族／字统网缓存的 8 条测试（cv 删旧份后搬来），删 `_cv._FALLBACK` 里 18 个已被 `_LOCAL` 盖住的旧名；行为不变。
