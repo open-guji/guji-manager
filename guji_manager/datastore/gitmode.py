@@ -320,6 +320,50 @@ def local_read(sql: str, params) -> tuple[list, list] | None:
     return cols, [tuple(r) for r in cur.fetchall()]
 
 
+#: 书仓为真源的书在中心库里不再有行的「只在流水线里用」的表：读它们等于读空（01-02 Sheldon：书数据读写只走书仓）
+PIPELINE_TABLES = frozenset({"events", "uid_ledger", "ctx_ruling", "verdicts", "consumed", "anchors", "list_rows", "file_chunks"})
+_GIT_WS_CACHE: set[str] | None = None
+
+
+def _git_ws_set(backend) -> set[str]:
+    global _GIT_WS_CACHE
+    if _GIT_WS_CACHE is None:
+        j = backend._post({"query": {"sql": "SELECT key FROM db_meta WHERE key LIKE 'git_ws:%'", "params": []}}, retry=True)
+        _GIT_WS_CACHE = {r[0][len("git_ws:"):] for r in j.get("rows") or []}
+    return _GIT_WS_CACHE
+
+
+def _str_params(params) -> set[str]:
+    import json as _j
+    out: set[str] = set()
+    for p in params or []:
+        if isinstance(p, str):
+            out.add(p)
+            if p.startswith("["):              # json_each(?) 传的列表
+                try:
+                    out |= {x for x in _j.loads(p) if isinstance(x, str)}
+                except ValueError:
+                    pass
+    return out
+
+
+def guard_pipeline_read(sql: str, params, backend) -> None:
+    """读语句碰流水线表、且参数里有书仓为真源的工作区号＝读错地方：直接报错，不回空结果（空结果会被当成「这书没有数据」）。
+    迁移核对脚本读这些表要绕过时，直接走 ``backend._post``（不经 ``read``）。"""
+    if not params:
+        return
+    tables = {t.lower() for t in re.findall(r"\b(?:from|join)\s+([A-Za-z_]\w*)", sql, re.I)}
+    if not tables & PIPELINE_TABLES:
+        return
+    vals = _str_params(params)
+    if not vals:
+        return
+    hit = sorted(vals & _git_ws_set(backend))
+    if hit:
+        raise GitModeError(f"工作区 {','.join(hit)} 的 {','.join(sorted(tables & PIPELINE_TABLES))} 数据在书仓里，中心库没有：不读 D1，"
+                           "请读书仓文件（GUJI_WORKSPACE 指书仓）")
+
+
 def ignore_decisions(ws_dir: Path | str) -> None:
     """保证书仓不会提交 feedback/decisions（本机缓存）：.gitignore 没写就记进 .git/info/exclude。"""
     ws_dir = Path(ws_dir)

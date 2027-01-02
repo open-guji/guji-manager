@@ -1167,6 +1167,9 @@ def _rulings_dir_check(store, book: str) -> None:
         return                                   # 不是落盘的裁定库（测试替身、内存库）
     if d.is_dir() and any(d.glob("*.jsonl")):
         return
+    from .datastore import gitmode
+    if gitmode.is_git_mode(d.parent.parent):
+        return           # 书仓为真源：裁定就在书仓 feedback/rulings/，本机没有＝这册确实没有，不再问中心库 ctx_ruling（01-02 只走书仓）
     ws = d.parent.parent.name
     n = _central_ruling_rows(ws, book)
     if n:

@@ -142,10 +142,38 @@ def archived_skip(book: str, state: dict) -> list[str]:
 _GIT: set[str] = set()      # 书仓为真源的工作区（每轮现读）：Actions 里没有它们的书仓，跳过
 
 
-def gate(book: str, now: dt.datetime | None = None) -> str:
-    """非空＝这轮跳过这本书（写原因）。"""
-    if book in _GIT:
+def git_prepare(book: str) -> str:
+    """git 模式的书：配了书仓令牌就把书仓克隆／拉到 ``<land-web 根>/repos/<目录名>``，并把 ``GUJI_WORKSPACE`` 指它
+    （land-web 骨架直接指向书仓，事件与书文落账经 ``db push --only`` 走 git）。成功返回空串，失败返回跳过原因。
+    没配令牌返回 ``GIT_SKIP_WHY``（同旧行为）。书处理完要调 ``git_release``。"""
+    from guji_manager.datastore import gitmode
+    if not gitmode.actions_ready():
         return archived.GIT_SKIP_WHY
+    try:
+        from guji_manager.card_state import _d1, q, ws_of
+        db = _d1()
+        ws = ws_of(db, book)
+        dn = q(db, "SELECT dir FROM workspaces WHERE ws = ?", [ws])[0]["dir"]
+        root = Path(os.environ.get("GUJI_LAND_WEB_ROOT") or Path.home() / "land-web") / "repos"
+        repo = gitmode.clone_or_pull(root / dn, dn)
+        gitmode.check_push_access(repo)
+    except (SystemExit, Exception) as e:  # noqa: BLE001 —— 书仓取不到只跳过这本，不拖别的书
+        return f"git 模式书仓准备失败：{str(e)[-300:]}"
+    os.environ["GUJI_WORKSPACE"] = str(repo)
+    return ""
+
+
+def git_release() -> None:
+    os.environ.pop("GUJI_WORKSPACE", None)
+
+
+def gate(book: str, now: dt.datetime | None = None) -> str:
+    """非空＝这轮跳过这本书（写原因）。git 书的书仓准备在 ``git_prepare``（gate 不做，只看别的闸）。"""
+    git_release()                      # 上一本 git 书留下的 GUJI_WORKSPACE 不能带给这一本
+    if book in _GIT:
+        why = git_prepare(book)
+        if why:
+            return why
     if book in _ARCHIVED:
         return archived.skip_reason(_ARCHIVED[book], None)
     now = now or dt.datetime.now(dt.timezone.utc)
