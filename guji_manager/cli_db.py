@@ -635,8 +635,8 @@ def cmd_db(args) -> None:
         if gitmode.is_git_mode(ws_dir):
             _print(_git_mode_cmd(args, ws_dir, gitmode))
             return
-    if args.action in ("push", "sync") and ws_dir is not None:
-        _refuse_d1_book(ws_dir, args.action)
+    if args.action in ("push", "sync") and ws_dir is not None and not (getattr(args, "branch", None) or os.environ.get("GUJI_DATA_BRANCH")):
+        _refuse_d1_book(ws_dir, args.action)     # 实验分支（--branch／GUJI_DATA_BRANCH）不算正式库，照旧
     if args.action == "to-git":
         _print(_to_git_cmd(args, ws_dir))
         return
