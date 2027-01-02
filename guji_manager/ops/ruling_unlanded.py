@@ -298,18 +298,27 @@ def unsettled_pages(ws: str, path: Path = UNSETTLED_PAGES) -> set[tuple[int, int
     return out
 
 
-def _repo_codepoints(ws: str) -> str | None:
-    """git 模式的书：从 guji-workspace 书仓远端取 config/codepoints.yaml（本会话／环境有该仓读权限才取得到）；取不到返回 None。"""
+def _repo_codepoints(ws: str, work: Path | None = None) -> str | None:
+    """git 模式的书：读书仓 config/codepoints.yaml 单文件（raw，有 GUJI_WORKSPACE_TOKEN 就带上）。
+    404＝书仓里没有这份文件＝这部书没有码位表，返回 None（空表是对的）；其他失败抛 GitModeError，**不当空表**
+    （01-02：空表把归一差异全算成未落，史記多报 17 格）。"""
+    import urllib.error
+    import urllib.request
+    from ..datastore import gitmode
+    repo = gitmode.repo_of(ws)
+    req = urllib.request.Request(f"https://raw.githubusercontent.com/guji-workspace/{repo}/HEAD/config/codepoints.yaml")
+    tok = os.environ.get("GUJI_WORKSPACE_TOKEN")
+    if tok:
+        req.add_header("Authorization", f"token {tok}")
     try:
-        from ..datastore.d1conn import connect
-        row = connect("main").execute("SELECT dir FROM workspaces WHERE ws = ?", [ws]).fetchone()
-        if not row:
+        with urllib.request.urlopen(req, timeout=60) as r:
+            return r.read().decode("utf-8")
+    except urllib.error.HTTPError as e:
+        if e.code == 404:
             return None
-        r = subprocess.run(["gh", "api", "-H", "Accept: application/vnd.github.raw", f"repos/guji-workspace/{row[0]}/contents/config/codepoints.yaml"],
-                           capture_output=True, text=True, timeout=120)
-        return r.stdout if r.returncode == 0 and r.stdout.strip() else None
-    except Exception:  # noqa: BLE001 —— 取不到就当没有
-        return None
+        raise gitmode.GitModeError(f"读书仓 {repo} 的码位表失败：HTTP {e.code}") from e
+    except (urllib.error.URLError, OSError) as e:
+        raise gitmode.GitModeError(f"读书仓 {repo} 的码位表失败：{type(e).__name__}") from e
 
 
 def codepoints_of(ws: str, work: Path) -> dict:
@@ -329,12 +338,12 @@ def codepoints_of(ws: str, work: Path) -> dict:
         from ..datastore import archived
         if ws not in archived.git_books():
             raise
-        body = _repo_codepoints(ws)
+        body = _repo_codepoints(ws, work)
         if body is not None:
             p.parent.mkdir(parents=True, exist_ok=True)
             p.write_text(body, encoding="utf-8")
         else:
-            print(f"[ruling] {ws} 是 git 模式，码位表取不到，按空表（不归一，只会多拦）", file=sys.stderr, flush=True)
+            print(f"[ruling] {ws} 是 git 模式，书仓里没有 config/codepoints.yaml：这部书无码位表，按空表", file=sys.stderr, flush=True)
     return ((yaml.safe_load(p.read_text(encoding="utf-8")) or {}).get("codepoints") or {}) if p.is_file() else {}
 
 
