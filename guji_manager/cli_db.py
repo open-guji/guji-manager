@@ -539,6 +539,22 @@ def _refuse_d1_book(ws_dir: Path, action: str) -> None:
                          "再在书仓里 git commit／push；已迁的书请 clone 书仓（guji-workspace 组织）。")
 
 
+def _refuse_new_d1_book(ws_dir: Path) -> None:
+    """新书一律书仓为真源（01-02）：workspace.yaml 不是 ``storage: git`` 且不是跨书共享库，不许 ``db init`` 建中心库模式的书。"""
+    import re as _re
+    from .datastore import gitmode
+    try:
+        txt = (Path(ws_dir) / "workspace.yaml").read_text(encoding="utf-8")
+    except OSError:
+        return
+    if gitmode.is_git_mode(ws_dir):
+        return
+    m = _re.search(r"^id:\s*(\S+)", txt, _re.M)
+    if m and not m.group(1).startswith(SHARED_WS_PREFIXES):
+        raise SystemExit(f"db init：{m.group(1)} 不是跨书共享库，新书一律书仓为真源：在 workspace.yaml 顶格加一行 `storage: git`，"
+                         "建书仓（guji-workspace 组织）提交推送，再 `guji db git-register`；不再往中心库建书。")
+
+
 def _git_mode_cmd(args, ws_dir: Path, gitmode) -> dict:
     """git 模式（workspace.yaml 有 ``storage: git``）：pull／push／sync／status 走书仓。"""
     if args.action in ("push", "sync"):
@@ -761,6 +777,7 @@ def cmd_db(args) -> None:
         return
 
     if args.action == "init":
+        _refuse_new_d1_book(ws_dir)
         from ._cv import workcopy_init as init
         res = init(src, ws_dir, dry_run=args.dry_run)
         if not args.dry_run:

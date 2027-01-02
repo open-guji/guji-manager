@@ -414,3 +414,14 @@ def test_refuse_d1_book_push(tmp_path):
     cli_db._refuse_d1_book(tmp_path, "push")         # 共享库照旧
     (tmp_path / ".central.json").unlink()
     cli_db._refuse_d1_book(tmp_path, "push")         # 没有标记（git 书仓等）不管
+
+
+def test_refuse_new_d1_book_init(tmp_path):
+    from guji_manager import cli_db
+    (tmp_path / "workspace.yaml").write_text("id: 988gnew\nname: x\n")
+    with pytest.raises(SystemExit):
+        cli_db._refuse_new_d1_book(tmp_path)
+    (tmp_path / "workspace.yaml").write_text("id: 988gnew\nstorage: git\n")
+    cli_db._refuse_new_d1_book(tmp_path)
+    (tmp_path / "workspace.yaml").write_text("id: glyphlib-x-v1\n")
+    cli_db._refuse_new_d1_book(tmp_path)
