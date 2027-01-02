@@ -38,7 +38,7 @@ def test_git_mode_book_reads_books_and_events_from_book_repo(tmp_path, monkeypat
         (root / ".git").mkdir(parents=True)
         ev = root / "feedback" / "events"
         ev.mkdir(parents=True)
-        (ev / "a.jsonl").write_text(json.dumps({"id": "e1", "payload": {"level": "human"}}) + "\\n" + json.dumps({"id": "e2", "payload": {"level": "ai"}}) + "\\n")
+        (ev / "a.jsonl").write_text(json.dumps({"id": "e1", "payload": {"level": "human"}}) + "\n" + json.dumps({"id": "e2", "payload": {"level": "ai"}}) + "\n")
         return "abc"
     monkeypatch.setattr(archived, "git_books", lambda conn=None: {"wgit"})
     monkeypatch.setattr(gitmode, "lender_copy", fake_copy)
