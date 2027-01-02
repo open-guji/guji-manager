@@ -4,6 +4,11 @@
 
 ## [Unreleased]
 
+## [0.8.255] - 测试中
+
+- PATCH（01-02，书仓）：land-web 轮对 git 模式的书不再整本跳过——配了 GUJI_WORKSPACE_TOKEN 时克隆书仓到 <land-web 根>/repos/<目录名>、核推送权限、把 GUJI_WORKSPACE 指它，落票事件与书文经 db push --only 走 git；没配令牌仍跳过。
+- PATCH（01-02，书仓）：读中心库流水线表（events／uid_ledger／ctx_ruling／verdicts／consumed／anchors／list_rows／file_chunks）而参数里有书仓为真源的工作区号，直接报 GitModeError，不再回空结果；收单的文意裁定检查对 git 书不再问中心库 ctx_ruling。
+
 ## [0.8.254] - 测试中
 
 - PATCH（1-01，Sheldon-C）：land-web workflow 备好 GUJI_WORKSPACE_TOKEN（PERSONAL_PROFILE_TOKEN）；land_web_loop 对 git 书仍整本跳过，未开启。
