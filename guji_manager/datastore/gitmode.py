@@ -104,6 +104,27 @@ def pull(ws_dir: Path) -> dict:
     return {"mode": "git", "pulled": before != after, "head": after[:10]}
 
 
+#: 只在本机有用、不该进书仓的运行文件（写库锁、单字决定拉取状态）。01-02 汉书首轮真收把它们提交进了书仓
+LOCAL_ONLY_PATTERNS = ("**/.write.lock", "feedback/decisions/")
+
+
+def untrack_local_only(ws_dir: Path | str) -> list[str]:
+    """本机运行文件记进 ``.git/info/exclude``（不碰书仓自己的 .gitignore），已被提交的从索引里摘掉（文件留在本机）。返回摘掉的路径。"""
+    ws_dir = Path(ws_dir)
+    ex = ws_dir / ".git" / "info" / "exclude"
+    if ex.parent.parent.is_dir():
+        ex.parent.mkdir(parents=True, exist_ok=True)
+        have = ex.read_text(encoding="utf-8") if ex.is_file() else ""
+        add = [p for p in LOCAL_ONLY_PATTERNS if p not in have.splitlines()]
+        if add:
+            with ex.open("a", encoding="utf-8") as f:
+                f.write("\n" + "\n".join(add) + "\n")
+    tracked = [p for p in _git(ws_dir, "ls-files", "-z", "--", "*.write.lock", "feedback/decisions/", check=False).stdout.split("\0") if p]
+    if tracked:
+        _git(ws_dir, "rm", "--cached", "-q", "--ignore-unmatch", "--", *tracked, check=False)
+    return tracked
+
+
 def push(ws_dir: Path, *, dry_run: bool = False, message: str | None = None, retries: int = 4, only: list[str] | None = None) -> dict:
     ws_dir = Path(ws_dir)
     big = _oversize(ws_dir)
@@ -115,7 +136,9 @@ def push(ws_dir: Path, *, dry_run: bool = False, message: str | None = None, ret
         scope = [p.rstrip("/") for p in ok if (ws_dir / p.rstrip("/")).exists()]
     if not scope:
         return {"mode": "git", "committed": False, "note": "没有数据目录"}
-    dirty = _git(ws_dir, "status", "--porcelain", "--", *scope).stdout.splitlines()
+    if not dry_run:
+        untrack_local_only(ws_dir)
+    dirty = _git(ws_dir, "status", "--porcelain", "-uall", "--", *scope).stdout.splitlines()     # -uall：新目录逐文件数（不加则一个目录算一行，提交信息里的数目偏小）
     if dry_run:
         return {"mode": "git", "dry_run": True, "changed_files": len(dirty), "sample": dirty[:10]}
     committed = False
