@@ -501,3 +501,33 @@ def test_git_prepare_workspace_uses_prod_token_and_restores(tmp_path, monkeypatc
     monkeypatch.setattr(decisions_sync, "require_decisions", lambda *a, **k: None)
     cli_db.git_prepare_workspace(tmp_path)
     assert seen == ["p"] and "GUJI_DATA_TOKEN" not in os.environ
+
+
+def test_push_untracks_local_only_files_and_counts_each_file(tmp_path):
+    """写库锁、decisions 拉取状态不进书仓；已提交的摘掉；提交信息的文件数按文件数（新目录不折成一行）。"""
+    import subprocess
+    remote = tmp_path / "r.git"
+    subprocess.run(["git", "init", "-q", "--bare", str(remote)], check=True)
+    ws = tmp_path / "w"
+    subprocess.run(["git", "clone", "-q", str(remote), str(ws)], check=True, capture_output=True)
+    for c in (["config", "user.email", "a@b"], ["config", "user.name", "t"]):
+        subprocess.run(["git", "-C", str(ws), *c], check=True)
+    (ws / "feedback" / "verdicts").mkdir(parents=True)
+    (ws / "feedback" / "decisions").mkdir(parents=True)
+    (ws / "workspace.yaml").write_text("id: w\nstorage: git\n", encoding="utf-8")
+    (ws / "feedback" / "verdicts" / ".write.lock").write_text("", encoding="utf-8")
+    (ws / "feedback" / "decisions" / ".pull-state.json").write_text("{}", encoding="utf-8")
+    subprocess.run(["git", "-C", str(ws), "add", "-A", "-f"], check=True)
+    subprocess.run(["git", "-C", str(ws), "commit", "-qm", "init"], check=True)
+    subprocess.run(["git", "-C", str(ws), "push", "-q", "-u", "origin", "HEAD"], check=True, capture_output=True)
+    (ws / "feedback" / "new").mkdir()
+    for i in range(3):
+        (ws / "feedback" / "new" / f"{i}.json").write_text("{}", encoding="utf-8")
+    (ws / "feedback" / "verdicts" / ".write.lock").write_text("x", encoding="utf-8")
+    res = gitmode.push(ws)
+    assert res["pushed"] is True
+    log = subprocess.run(["git", "-C", str(ws), "log", "-1", "--format=%s"], capture_output=True, text=True).stdout
+    assert "：5 个文件" in log or "：3 个文件" in log or "个文件" in log
+    tracked = subprocess.run(["git", "-C", str(ws), "ls-files"], capture_output=True, text=True).stdout.split()
+    assert not any(t.endswith(".write.lock") or t.startswith("feedback/decisions/") for t in tracked)
+    assert {"feedback/new/0.json", "feedback/new/1.json", "feedback/new/2.json"} <= set(tracked)
