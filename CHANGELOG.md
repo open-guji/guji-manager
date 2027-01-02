@@ -4,6 +4,10 @@
 
 ## [Unreleased]
 
+## [0.8.263] - 测试中
+
+- PATCH（01-02）：借「已归档出中心库的殿本库」要从全上古文的字形库快照取清单，而全上古文已是书仓书、清单在它的书仓里（中心库没有）→ `frozen_lender_copy` 改读书仓（纳兰词、全上古文收单准备步骤报「读不到清单」）。本机 33 本全新克隆逐本跑书仓准备步骤，此前只这两本败。
+
 ## [0.8.262] - 测试中
 
 - PATCH（01-02）：收单／land-web 的书仓准备步骤（`git_prepare_workspace`）在 Actions 里认 `GUJI_DATA_TOKEN_PROD`／`GUJI_DATA_TOKEN_READ`（进程内临时当 `GUJI_DATA_TOKEN`，用完还原）：v0.8.261 干跑里脉经、朱楓林集、後汉书、全唐文报「缺环境变量 GUJI_DATA_TOKEN」。
