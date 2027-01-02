@@ -32,6 +32,35 @@ def _shape(e: dict):
     return (p.get("v"), p.get("shape"))
 
 
+def _git_repo(ws: str, work: Path) -> Path | None:
+    """书仓为真源（git 模式）的书：books/、feedback/events、feedback/uid 在书仓里，中心库的行已清（events 表读会报 GitModeError）。
+    把这三处稀疏克隆（只读）到 work/gitrepo/<ws>，返回书仓根；不是 git 书返回 None。要书仓读令牌；克隆不了抛 GitModeError，不当空。"""
+    try:
+        from ..datastore import archived, gitmode
+        if ws not in archived.git_books():
+            return None
+    except Exception:  # noqa: BLE001 —— 读不到登记就按老路走
+        return None
+    root = work / "gitrepo" / ws
+    if not (root / ".git").exists():
+        gitmode.lender_copy(ws, root, paths=("books", "feedback/events", "feedback/uid"))
+    return root
+
+
+def _repo_events(root: Path):
+    """书仓 feedback/events/*.jsonl 里 level=human 的事件（同 D1 events 表 raw）。"""
+    for f in sorted((root / "feedback" / "events").glob("*.jsonl")):
+        for ln in f.read_text(encoding="utf-8").splitlines():
+            if not ln.strip():
+                continue
+            try:
+                e = json.loads(ln)
+            except ValueError:
+                continue
+            if (e.get("payload") or {}).get("level") == "human":
+                yield e
+
+
 def _events_rows(db, ws: str):
     """中心库 events 表里 level=human 的事件（cutline、collate_verdict、verdict 等页级／非单字裁定，cv 的 dropped_rulings 也算它们）。"""
     from ..land_web import q
@@ -72,14 +101,22 @@ def scan_ws(ws: str, with_events: bool = True) -> dict:
     from ..land_web import _d1, q
     db, c = _d1(), DecisionsClient(branch="main")
     d, bks = Path(tempfile.mkdtemp()), []
-    for r in q(db, "SELECT book, raw FROM books WHERE ws = ?", [ws]):
+    repo = _git_repo(ws, Path(tempfile.mkdtemp()))
+    if repo is not None:
+        book_rows = [{"book": f.stem, "raw": f.read_text(encoding="utf-8")} for f in sorted((repo / "books").glob("*.yaml"))]
+    else:
+        book_rows = q(db, "SELECT book, raw FROM books WHERE ws = ?", [ws])
+    for r in book_rows:
         if re.search(r"^source_rev:", r.get("raw") or "", re.M):
             (d / f"{r['book']}.yaml").write_text(r["raw"], encoding="utf-8")
             bks.append(str(r["book"]))
     if not bks:
         return {"ws": ws, "gated_books": 0, "dangling": 0}
     from .._cv import revgate_allow_u_enabled
-    fb = _ledger_dir(ws, Path(tempfile.mkdtemp())) if revgate_allow_u_enabled() else None
+    if repo is not None:
+        fb = (repo / "feedback") if (repo / "feedback" / "uid").is_dir() and revgate_allow_u_enabled() else None
+    else:
+        fb = _ledger_dir(ws, Path(tempfile.mkdtemp())) if revgate_allow_u_enabled() else None
     g = RevGate(d, feedback_dir=fb, allow_u=True) if fb else RevGate(d)
     live_ids: set = set()
     live_u: dict = collections.defaultdict(lambda: collections.defaultdict(set))   # 册 → u → {(v, shape)}
@@ -122,7 +159,7 @@ def scan_ws(ws: str, with_events: bool = True) -> dict:
                     break
                 since = nxt
     if with_events:
-        for e in _events_rows(db, ws):
+        for e in (_repo_events(repo) if repo is not None else _events_rows(db, ws)):
             feed(e, "events")
     dang, diff, same, held = [], [], 0, []
     for base, v in dropped.items():
@@ -190,6 +227,16 @@ def main(argv=None) -> int:
     wss = list(argv if argv is not None else sys.argv[1:])
     if not wss:
         wss = [r["ws"] for r in q(_d1(), "SELECT DISTINCT ws FROM books WHERE raw LIKE '%source_rev:%'")]
+        try:        # 书仓为真源的书中心库里没有 books 行：逐本看书仓里有没有设 source_rev（01-02 史記因此没进每日 gate_gap）
+            from ..datastore import archived as _ar
+            for w in sorted(_ar.keep_live(sorted(_ar.git_books()))):
+                if w in wss or not re.fullmatch(r"[0-9a-z]{10}", w):
+                    continue
+                _r = _git_repo(w, Path(tempfile.mkdtemp()))
+                if _r and any(re.search(r"^source_rev:", f.read_text(encoding="utf-8"), re.M) for f in (_r / "books").glob("*.yaml")):
+                    wss.append(w)
+        except Exception as e:  # noqa: BLE001 —— 补不出来不挡原有的几本，但要说
+            print(f"[gate_gap] 书仓书清单没补成：{type(e).__name__}: {str(e)[:150]}", file=sys.stderr)
     out = [scan_ws(w) for w in wss]
     if os.environ.get("GATE_GAP_ROWS"):
         json.dump(out, open(os.environ["GATE_GAP_ROWS"], "w", encoding="utf-8"), ensure_ascii=False)

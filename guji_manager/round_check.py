@@ -175,11 +175,16 @@ def classify(f: dict, cfg: LayerConfig, group_chars: frozenset, near_form: froze
 
 
 def _layer(root: Path, step: str):
+    return (d for _f, d in _layer_files(root, step))
+
+
+def _layer_files(root: Path, step: str):
+    """(页文件, 该步内容)；读不了的页跳过。"""
     files = decide_pages(root) if is_decide_step(step) else sorted((root / step).glob("p*.json"))
     for f in files:
         try:
             doc = json.loads(f.read_text(encoding="utf-8"))
-            yield layer_strict(doc) if is_decide_step(step) else doc[step]
+            yield f, (layer_strict(doc) if is_decide_step(step) else doc[step])
         except (OSError, ValueError, KeyError):
             continue
 
@@ -206,6 +211,7 @@ def _top(cd: list) -> tuple[str, float]:
 
 def pending_facts(products: Path, book: str) -> tuple[int, dict[str, dict]]:
     """(全册非 excluded 格数, {格号: 事实})；待审＝seed_admit `admit` 假且 `channel` 不是 excluded（同 QTW tot.py）。"""
+    from .alt_cut import glyph_match_columns
     root = Path(products) / book
     n, pend = 0, {}
     for sa in _layer(root, "seed_admit"):
@@ -223,8 +229,8 @@ def pending_facts(products: Path, book: str) -> tuple[int, dict[str, dict]]:
             for c in col.get("chars") or []:
                 if c.get("id") in pend and c.get("candidates"):
                     r5[c["id"]] = [x["char"] for x in c["candidates"][:3]]
-    for d in _layer(root, "glyph_match"):
-        for col in d.get("columns") or []:
+    for f, d in _layer_files(root, "glyph_match"):
+        for col in glyph_match_columns(d, root, int(f.stem[1:])):       # 备选切法列取那一份，读主切法会取到同号的邻格
             for c in col.get("chars") or []:
                 if c.get("id") in pend:
                     gm[c["id"]] = c.get("candidates") or []

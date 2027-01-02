@@ -24,3 +24,25 @@ def test_ledger_pull_failure_falls_back(monkeypatch, tmp_path):
         raise G.subprocess.CalledProcessError(1, "db pull")
     monkeypatch.setattr(G.subprocess, "run", boom)
     assert G._ledger_dir("wsx", tmp_path) is None
+
+
+def test_git_mode_book_reads_books_and_events_from_book_repo(tmp_path, monkeypatch):
+    """书仓为真源的书：books/、feedback/events 从书仓读，不读中心库 events 表（01-02 每日档史記 GitModeError）。"""
+    import json
+    from guji_manager.datastore import archived, gitmode
+    from guji_manager.ops import gate_gap as G
+    seen = {}
+
+    def fake_copy(ws, root, *, paths=()):
+        seen["a"] = (ws, paths)
+        (root / ".git").mkdir(parents=True)
+        ev = root / "feedback" / "events"
+        ev.mkdir(parents=True)
+        (ev / "a.jsonl").write_text(json.dumps({"id": "e1", "payload": {"level": "human"}}) + "\n" + json.dumps({"id": "e2", "payload": {"level": "ai"}}) + "\n")
+        return "abc"
+    monkeypatch.setattr(archived, "git_books", lambda conn=None: {"wgit"})
+    monkeypatch.setattr(gitmode, "lender_copy", fake_copy)
+    root = G._git_repo("wgit", tmp_path)
+    assert seen["a"] == ("wgit", ("books", "feedback/events", "feedback/uid"))
+    assert [e["id"] for e in G._repo_events(root)] == ["e1"]
+    assert G._git_repo("wother", tmp_path) is None

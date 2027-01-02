@@ -3,6 +3,7 @@
  "version": 1,
  "rules": [
   {"id": "R-near-group-rule", "when": {"near.group_rule_scope": "三史重跑"}, "then": {"near.group_rule_release": true}, "source": "用户 12-29「按定稿口径直接放行：同意」，范围＝三史重跑；定稿组另登 tools/dianjiao/ai_hold/形近字组定稿口径.tsv", "since": "2026-12-29"},
+  {"id": "R-trait-p-off", "when": {"seg.trait_p_fit": "不适用"}, "then": {"cands.trait_p_off": true}, "source": "CV3 2027-01-01：这种版式上 3d 的校准概率量过不准，不写进待审卡", "since": "2027-01-01"},
   {
    "id": "R-ref-only-same",
    "when": {

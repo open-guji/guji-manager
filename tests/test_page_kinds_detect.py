@@ -95,9 +95,12 @@ def test_merge_into_yaml_adds_only():
     assert PKD.merge_into_yaml(YAML, {"roster": [3, 4]}) == (None, {})
 
 
-def test_merge_into_yaml_creates_page_kinds():
+def test_merge_into_yaml_creates_page_layout():
+    """没写过页型的册：装的 cv 认 page_layout 就写新写法（2027-01-02）；已有旧 page_kinds 的册照旧写旧写法。"""
     new, added = PKD.merge_into_yaml('id: "02"\nparams: {}\n', {"roster": [2, 3, 4]})
-    assert added == {"roster": [2, 3, 4]} and "page_kinds" in new and '"2-4"' in new
+    assert added == {"roster": [2, 3, 4]} and "page_layout" in new and "2-4: roster" in new
+    old, added = PKD.merge_into_yaml('id: "02"\npage_kinds:\n  cover: [1]\n', {"roster": [2, 3, 4]})
+    assert "page_kinds" in old and '"2-4"' in old and "page_layout" not in old
 
 
 def test_fmt_ranges():
@@ -220,3 +223,20 @@ def test_yaml_cv_pin_guard(tmp_path):
     f.write_text('cv_version: "0.12.33"\n', encoding="utf-8")
     assert _yaml_cv_pin(f) >= NEED_CV
     assert _yaml_cv_pin(tmp_path / "none.yaml") is None
+
+
+def test_write_page_layout_when_book_uses_it():
+    from guji_manager.ops.page_kinds_detect import merge_into_yaml, merge_params_into_yaml, remove_pages_from_kind
+    import yaml
+    text = "id: v1\n# 说明\npage_layout:\n  pages:\n    \"1\": cover\n"
+    t2, added = merge_into_yaml(text, {"roster": [3, 4, 5], "cover": [1]})
+    assert added == {"roster": [3, 4, 5]} and "# 说明" in t2
+    assert yaml.safe_load(t2)["page_layout"]["pages"]["3-5"] == "roster"
+    t3, n = merge_params_into_yaml(t2, {"border_detect": {"vline_overrides": {3: [1, 2]}, "col_kind_pages": {3: {1: "body"}},
+                                                         "expected_cols_pages": {3: 7}},
+                                        "column_gate": {"expected_cols_pages": {3: 7}}})
+    d = yaml.safe_load(t3)
+    assert d["params"] == {"border_detect": {"vline_overrides": {3: [1, 2]}}}
+    assert d["page_layout"]["pages"]["3"] == {"cols": 7, "columns": {"1": "body"}}
+    t4, gone = remove_pages_from_kind(t3, "roster", [4])
+    assert gone == [4] and "4" not in str(list(yaml.safe_load(t4)["page_layout"]["pages"]))

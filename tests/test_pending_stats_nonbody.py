@@ -21,6 +21,17 @@ params:
     assert nb == {"39": "roster", "40": "roster", "41": "roster", "121": "roster", "1": "table", "2": "cover", "5": "table", "7": "table"}
 
 
+def test_nonbody_of_yaml_page_layout():
+    raw = """
+page_layout:
+  pages:
+    "1": {preset: table, cut: "off"}
+    "2": cover
+    39-41: roster
+"""
+    assert nonbody_of_yaml(raw) == {"1": "table", "2": "cover", "39": "roster", "40": "roster", "41": "roster"}
+
+
 def test_summarize_excludes_nonbody():
     s = summarize(_rows(), {"001": {}}, {"001": 100})
     assert s["n"] == 1 and s["n_nonbody"] == 2

@@ -103,7 +103,6 @@ _FALLBACK: dict[str, tuple[str, str | None]] = {
     "check_shard": ("gold.drift", "check_shard"),
     "mark_drifted": ("gold.drift", "mark_drifted"),
     "measure": ("eval.rulers", "measure"),
-    "crosscheck": ("clustering.glyph_ledger", "crosscheck"),
     "glyph_db_path": ("core.workspace", "glyph_db_path"),
     "groups_catalog": ("groups.catalog", None),
     "load_witnesses": ("report.witness", "load_witnesses"),
@@ -112,7 +111,6 @@ _FALLBACK: dict[str, tuple[str, str | None]] = {
     "cli_v2": ("cli_v2", None),
     "reports_root": ("core.workspace", "reports_root"),
     "chapter_of": ("core.volume_id", "chapter_of"),
-    "ZiCache": ("clustering.variant_sources", "ZiCache"),
     "human_chars": ("feedback.lookup", "human_chars"),
     "is_exp_branch": ("datastore.client", "is_exp_branch"),
     "central_marker": ("core.workspace", "central_marker"),
@@ -145,12 +143,6 @@ _FALLBACK: dict[str, tuple[str, str | None]] = {
     "REPO_ROOT": ("core.workspace", "REPO_ROOT"),
     "resolve_borrow": ("core.workspace", "resolve_borrow"),
     "import_fonts_from_manifest": ("clustering.font_glyphs", "import_fonts_from_manifest"),
-    "clustering_glyph_selfcheck": ("clustering.glyph_selfcheck", None),
-    "evict_shadow_duplicates": ("clustering.glyph_ledger", "evict_shadow_duplicates"),
-    "label_mismatches": ("clustering.glyph_ledger", "label_mismatches"),
-    "repair_glyph_heads": ("clustering.glyph_ledger", "repair_glyph_heads"),
-    "semantic_disagreements": ("clustering.glyph_ledger", "semantic_disagreements"),
-    "library_summary": ("clustering.glyph_ledger", "library_summary"),
     "core_model_pack": ("core.model_pack", None),
     "core_book_code": ("core.book_code", None),     # 书级代码 guji code（2026-11-09）
     "book_config_mod": ("core.book_config", None),               # near_policy：形近字配置逐层出处（12-28）
@@ -181,9 +173,7 @@ _FALLBACK: dict[str, tuple[str, str | None]] = {
     "book_source_rev_compat": ("core.event_files", "book_source_rev_compat"),   # cv #2515；旧 cv 没有，调用处退回空
     "book_source_rev_compat_exclude_pages": ("core.event_files", "book_source_rev_compat_exclude_pages"),   # cv #2515
     "BookLedger": ("variant_ledger", "BookLedger"),
-    "has_products": ("utils.bootstrap", "has_products"),
     "ImageCache": ("products.cache", "ImageCache"),
-    "ensure_products": ("utils.bootstrap", "ensure_products"),
     "products_kinds": ("products.kinds", None),
     "column_key": ("core.spec", "column_key"),
     "core_step_page_key": ("core.step", "page_key"),
@@ -241,8 +231,6 @@ _FALLBACK: dict[str, tuple[str, str | None]] = {
     "HUMAN_SQL": ("clustering.glyph_fp", "HUMAN_SQL"),
     "clustering_cnn_candidates": ("clustering.cnn_candidates", None),
     "DEFAULT_CKPT": ("seg.cut_select", "DEFAULT_CKPT"),
-    "connect_ro": ("clustering.glyph_ledger", "connect_ro"),
-    "edition_problems": ("clustering.glyph_ledger", "edition_problems"),
     "_try_lock": ("core.runlock", "_try_lock"),
     "read_holder": ("core.runlock", "read_holder"),
     "list_books": ("core.book", "list_books"),
@@ -268,6 +256,10 @@ _FALLBACK: dict[str, tuple[str, str | None]] = {
     "K_MIN": ("clustering.glyph_db", "K_MIN"),
     "KIND_PARAM": ("core.page_kinds", "KIND_PARAM"),
     "load_page_kinds": ("core.page_kinds", "load_page_kinds"),
+    "page_kinds_of_layer": ("core.page_layout_compat", "kinds_of_layer"),     # cv ≥ 0eca182d（page_layout）
+    "page_layout_add_kind": ("core.page_layout_edit", "add_kind"),
+    "page_layout_remove_kind": ("core.page_layout_edit", "remove_kind"),
+    "page_layout_add_page_params": ("core.page_layout_edit", "add_page_params"),
     "params_hash": ("core.engine", "params_hash"),
     "core_corpus_pin_REPO_ROOT": ("core.corpus_pin", "REPO_ROOT"),
     "ADMIT_STEP": ("report.slots", "ADMIT_STEP"),
@@ -280,7 +272,6 @@ _FALLBACK: dict[str, tuple[str, str | None]] = {
     "Witness": ("report.witness", "Witness"),
     "SYM_MIN": ("hanzi.symbols", "SYM_MIN"),
     "symbols_symbols": ("hanzi.symbols", "symbols"),
-    "family_pool": ("clustering.variant_sources", "family_pool"),
     "_book_norm_stroke": ("clustering.rare_panel", "_book_norm_stroke"),
     "rare_patch": ("clustering.rare_panel", "rare_patch"),
     "cnn_candidates_shared": ("clustering.cnn_candidates", "shared"),
@@ -455,11 +446,7 @@ _FALLBACK: dict[str, tuple[str, str | None]] = {
     "fold_compat": ("utils.cjk_compat", "fold_compat"),
     "variant_group": ("variants", "variant_group"),          # u 迁移收口：高置信异体（11-25）
     "_cells_versions": ("feedback.bindings", "_cells_versions"),
-    "evict_instance": ("clustering.audit", "evict_instance"),
-    "V1_TWIN_COV": ("clustering.glyph_ledger", "V1_TWIN_COV"),
-    "v1_twin_ids": ("clustering.glyph_ledger", "v1_twin_ids"),
     "verify_pair_elastic": ("clustering.verify", "verify_pair_elastic"),
-    "encoded_match": ("clustering.ids_lookup", "encoded_match"),
     "corpus_path": ("core.workspace", "corpus_path"),
     "corpus_fingerprint": ("steps.context_decide", "corpus_fingerprint"),
     "label_page": ("clustering.align_label", "label_page"),
@@ -479,7 +466,6 @@ _FALLBACK: dict[str, tuple[str, str | None]] = {
     "page_state": ("feedback.bindings", "page_state"),             # 旧 cv 没有 page_cells_sha 时 uid 按它同口径自算（11-25）
     "page_cells_sha": ("feedback.rulings", "page_cells_sha"),      # 格锚点用的本页产物戳（cv #1832，裁定键方案③）
     "load_ver_equiv": ("feedback.rulings", "load_ver_equiv"),      # 版本等价表加载（cv #1830）
-    "llm_questions_of_page": ("feedback.llm_queue", "questions_of_page"),
     "FLOW_GROUPS": ("groups.registry", "FLOW_GROUPS"),
     "seed_admit_override_ok": ("steps.seed_admit", "_override_ok"),
     "CTX_WIDTH": ("groups.context", "WIDTH"),

@@ -4,6 +4,24 @@
 
 ## [Unreleased]
 
+## [0.8.266] - 测试中
+
+- PATCH（CV4 2027-01-01，配 open-guji-cv#3101）：补异体族／字统网缓存的 8 条测试（cv 删旧份后搬来），删 `_cv._FALLBACK` 里 18 个已被 `_LOCAL` 盖住的旧名；行为不变。
+- 交单预检查 main 包时，书仓名不带书 id 的书（脉经 `mai-jing`）不再被截成错的工作区名、误报「没有 main 包」。
+- PATCH（2027-01-01，CV3）：整本归档修「有整数主键的表少导一列」。`decision_void_log` 的行少了 `seq`，12-31 殿本归档因此不能直接恢复；现在新导出不再少列，旧归档恢复时由库重新编号（次序不变）、可重复跑。
+- PATCH（2027-01-01，CV3）：`guji bench` 在 git 模式书仓（全唐文、史記）上补建 `output/glyph.db`。以前 `db pull` 不建库，没钉版的基准读到空库、钉版建库报 no such table，read-3a-sim／nearform／e2e／openset 全跑不成。只动缺的、空的、或 bench 自己建的库，本机已有内容的库不碰。
+- PATCH（2027-01-01，CV3）：标 main 后自动把这册的识字遥测写进 `progress_metric`（`eval/read_progress.on_promote`，钩子组 `guji.post_promote`）。以前只能手跑，十天只写过一次。只给看板与 SCADA 用，出错不挡标 main；`GUJI_READ_PROGRESS=0` 关。
+- PATCH（2027-01-01，CV3）：共享刻例库停用名单加 4 例（文刻作丈 2、戸刻作尸、凡缺点）。
+- PATCH（2027-01-01，CV3）：共享刻例库（`glyphlib-*`）加停用名单 `config/glyphlib_retired.tsv`（194 例）：来源书已停用或改标的刻例，借库时剔掉，借库签名带名单摘要（名单一变 glyph.db 自动重建）；中心库里的共享库不动，钉快照号的借法不剔。查新增：`python -m guji_manager.ops.glyphlib_retired --lib … --src …`（有新增退出码 1）。479 格对照：v1 首位认对 297→297，v2 405→406。
+- PATCH（2027-01-01，CV3）：识字遥测补三样。①钩子 `read_progress` 漏登入口点，标 main 后其实一次没跑过，补进 `pyproject.toml`（重装 manager 才生效）并加测试守着；②包里多取 `char_decide`，cv 据此出「刻例投票」「库有把握却与定字不符」；③新键 `read_lib.borrow_behind`：借的共享刻例库不是最新版（只报数，换库会让整册从 3a 过期）。写库改成一批提交，一册从 90 秒降到 13 秒。
+- PATCH（2027-01-01，CV3）：`round_check.pending_facts` 取库首位时，备选切法的列改读 `alt_columns`，不再取到主切法同号的邻格。
+- PATCH（2027-01-01，CV3；用户要求「确保长期修复」）：标 main 后的识字遥测加一道「新错字」提醒。整理本的字盖掉图上字这类错（当天全库查出 104 处）以后再出现，会以 `read_3a.strong_conflict_new` 报出来：字形库很有把握认另一字、又没登记过的格，命令行当场点名，SCADA 出提醒。看完图后 `python -m guji_manager.eval.read_progress <产物根>/<册> --book … --vol … --ack <批次>` 登记（写 `read_3a.strong_conflict_seen`），不再重复报。现有的格已按 2027-01-01 的全库扫描登记为底账；晋書、宋書不登，等重跑后头一次标 main 会全部列出。
+- PATCH（2027-01-01，CV3）：待审卡 `cands.p_map` 写 3d 校准过的「字框坏 `defect`／带进邻字 `foreign`」概率（现算候选时从 `cell_traits` 抄，不重跑、不进放行）。康熙字典不写：看图 48 格报 0.39 的只坏 2 格（书性质 `seg.trait_p_fit`＋规则 `R-trait-p-off`）。
+- PATCH（1-01，Sheldon-C）：collect-all 推 guji-workspace 书仓改用 PERSONAL_PROFILE_TOKEN（GH_FULL_ACCESS_TOKEN 对该组织只读，git 模式书收单结果推不上去、康熙卡在「有提交没推上去」）。
+- PATCH（1-01，Sheldon-C）：land-web workflow 备好 GUJI_WORKSPACE_TOKEN（PERSONAL_PROFILE_TOKEN）；land_web_loop 对 git 书仍整本跳过，未开启。
+- PATCH（1-02，ZG）：页面分类 `page_layout`（cv ≥ 0eca182d）：读页型的四处（pending_stats、config_lint L2/L5、cli_page_edges、ops/table_todo）改经新的 `page_kinds_of.kinds_of`，新旧写法都认（page_kind_policy 没改：它读生效字典顶层 page_kinds，本来就总是空，改了会改变出字，已报 GM）；`pagekinds-detect --write`、官衔页参数登记、拿掉页型在写了 page_layout 的册上改写新写法；删 `ops/page_kinds_migrate`（page_kinds 本身成了旧写法，迁移用 `guji-cv book migrate`）；doc/参考/册配置 那节改成「只认 page_layout、旧写法报错、过渡开关」。
+- PATCH（01-02，GM）：每日监控 `uid_book_diff`、`gate_gap` 接书仓（书仓为真源的书从书仓稀疏克隆 feedback/uid、books、feedback/events）。
+
 ## [0.8.265] - 测试中
 
 ### 修复

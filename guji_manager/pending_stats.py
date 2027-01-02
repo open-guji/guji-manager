@@ -101,10 +101,11 @@ def _nonbody_for(nonbody: dict | None, vol: str, digits: str | None) -> dict:
 
 
 def nonbody_of_yaml(raw: str) -> dict[str, str]:
-    """册 yaml 原文 → {页号: 页型}（只收非正文页型 roster／table／cover；新写法 page_kinds 与老写法都认）。"""
+    """册 yaml 原文 → {页号: 页型}（只收非正文页型 roster／table／cover；page_layout 与旧写法都认）。"""
     import yaml
+    from .page_kinds_of import kinds_of
     d = yaml.safe_load(raw) or {}
-    pk, params = d.get("page_kinds") or {}, d.get("params") or {}
+    pk, params = kinds_of(d), d.get("params") or {}
     out: dict[str, str] = {}
     for kind, (step, key) in NONBODY_KINDS.items():
         for spec in (pk.get(kind), (params.get(step) or {}).get(key)):

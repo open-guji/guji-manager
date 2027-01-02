@@ -44,7 +44,7 @@ STEPS: dict[str, tuple[str, str, tuple[str, ...]]] = {
     )),
     "feedback": ("第四步 迭代", "4a 待审压缩、4b 网站审阅归零、4c 字形库自检、4d 参校本对照、4f 质量检查；GM6 用户反馈", (
         "pending", "pending-settle", "pending-parity", "pinstate", "online-lists", "swap", "exclusion-lift", "land", "collect", "cellvotes", "pick2", "refvotes", "land-web", "fmt-land", "decision", "basis-supplement", "pair-clf-watch", "closeout", "publish-batch", "live-check", "recut-precheck", "rekey-cells",
-        "exit-check", "char-diff", "audit", "freeze", "opinions", "progress-sync", "human-conflicts", "pending-stats", "page-zero-check", "cell",
+        "exit-check", "char-diff", "audit", "freeze", "opinions", "progress-sync", "human-conflicts", "pending-stats", "page-zero-check", "cell", "ref-accuracy",
     )),
     "output": ("第五步 排版输出", "5a 导出（md、lines.md／pages.json、维基文库、重排段落）、5b 对勘报告", (
         "export", "collation-report",
@@ -86,6 +86,7 @@ PASSTHROUGH: dict[str, tuple[str, str]] = {
     "punct": ("guji_manager.text_sample:punct_main", "3b 标点：sample 抽样清单／record 记验收（Wilson 上界写顶层 review）／check 机检"),
     "entity": ("guji_manager.text_sample:entity_main", "3c 专名：按类型抽样、记验收、机检（同 punct）"),
     "crops": ("guji_manager.text_crops:main", "按（册,u）清单出单字图：字框红框、上下各一邻格、外扩4px、1倍＋拼图＋items.tsv"),
+    "ref-accuracy": ("guji_manager.ref_accuracy.cli:main", "参校本准确性对照报告（四分类 + Ext-J + 增删共识 + 跳空槽位报警 + 对称 4-gram）"),
 }
 
 

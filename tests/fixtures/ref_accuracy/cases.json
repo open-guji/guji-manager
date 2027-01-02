@@ -1,0 +1,359 @@
+{
+  "_doc": "参校本准确性对照真实案例回归测试集：全部取自四库总目（96mid1ogzk）、史记等真实质检与人工校勘遇到的边界与错例，以短文本片段驱动，确保每次改动都能抓出该挑的错且不产生已知假阳性。",
+  "substitution_cases": [
+    {"id": "typo-wei-chang", "a": "韋", "b": "常", "expected": "TYPO_OR_TEXT_DIFF", "note": "韋昭曰→常昭曰（注家人名错字）"},
+    {"id": "typo-fu-bu", "a": "黼", "b": "補", "expected": "TYPO_OR_TEXT_DIFF", "note": "黼黻→補黻（形近误改）"},
+    {"id": "typo-shan-chu", "a": "山", "b": "出", "expected": "TYPO_OR_TEXT_DIFF", "note": "蒙羽二山名→蒙羽二出名（形近错字）"},
+    {"id": "typo-ru-ren", "a": "入", "b": "人", "expected": "TYPO_OR_TEXT_DIFF", "note": "周軍之入→周軍之人（语义易混，严禁当异体）"},
+    {"id": "typo-la-ci", "a": "剌", "b": "刺", "expected": "TYPO_OR_TEXT_DIFF", "note": "02:22:3:21 剌→刺（语义易混，严禁当异体）"},
+    {"id": "typo-yue-ri", "a": "曰", "b": "日", "expected": "TYPO_OR_TEXT_DIFF", "note": "03:5:8:17 日→曰（语义易混，严禁当异体）"},
+    {"id": "typo-chan-shi", "a": "䜟", "b": "識", "expected": "TYPO_OR_TEXT_DIFF", "note": "66:67:2:4 / 75:144:8:6 䜟→識（䜟通讖不通識，必须报错）"},
+    {"id": "typo-yi-er", "a": "一", "b": "二", "expected": "TYPO_OR_TEXT_DIFF", "note": "96:179:7:1 一老堂詩話→二老堂詩話"},
+    {"id": "typo-chuan-fu", "a": "傳", "b": "傅", "expected": "TYPO_OR_TEXT_DIFF", "note": "傳/傅 语义易混"},
+    {"id": "typo-tu-shi", "a": "土", "b": "士", "expected": "TYPO_OR_TEXT_DIFF", "note": "土/士 语义易混"},
+    {"id": "typo-mo-wei", "a": "末", "b": "未", "expected": "TYPO_OR_TEXT_DIFF", "note": "末/未 语义易混"},
+    {"id": "typo-gong-guan", "a": "宮", "b": "官", "expected": "TYPO_OR_TEXT_DIFF", "note": "南宮侯/未央宮 宮/官 语义易混"},
+    {"id": "typo-gong-simp-guan", "a": "宫", "b": "官", "expected": "TYPO_OR_TEXT_DIFF", "note": "宫/官 语义易混"},
+    {"id": "typo-yu-zi", "a": "予", "b": "子", "expected": "TYPO_OR_TEXT_DIFF", "note": "予/子 语义易混"},
+    {"id": "typo-jian-wen", "a": "間", "b": "問", "expected": "TYPO_OR_TEXT_DIFF", "note": "間/問 语义易混"},
+    {"id": "gm-nonvar-zhuang", "a": "壯", "b": "莊", "expected": "TYPO_OR_TEXT_DIFF", "requires_gm_dicts": true, "note": "gm config/non_variant_pairs.json：通假/异义"},
+    {"id": "gm-nonvar-ke", "a": "刻", "b": "克", "expected": "TYPO_OR_TEXT_DIFF", "requires_gm_dicts": true, "note": "gm config/non_variant_pairs.json：异义"},
+    {"id": "gm-nonvar-xiong", "a": "熊", "b": "能", "expected": "TYPO_OR_TEXT_DIFF", "requires_gm_dicts": true, "note": "gm config/non_variant_pairs.json：异义"},
+    {"id": "gm-nonvar-yang", "a": "揚", "b": "楊", "expected": "TYPO_OR_TEXT_DIFF", "requires_gm_dicts": true, "note": "gm config/non_variant_pairs.json：通假/异义"},
+    {"id": "gm-nonvar-jiang", "a": "薑", "b": "姜", "expected": "TYPO_OR_TEXT_DIFF", "requires_gm_dicts": true, "note": "gm config/non_variant_pairs.json：通假"},
+    {"id": "gm-nonvar-qi", "a": "齊", "b": "齋", "expected": "TYPO_OR_TEXT_DIFF", "requires_gm_dicts": true, "note": "gm config/non_variant_pairs.json：通假"},
+    {"id": "jys-ji-yi", "a": "己", "b": "已", "expected": "JI_YI_SI", "note": "虚己→虚已"},
+    {"id": "jys-si-yi", "a": "巳", "b": "已", "expected": "JI_YI_SI", "note": "正德己巳→巳已"},
+    {"id": "jys-yi-ji", "a": "已", "b": "己", "expected": "JI_YI_SI", "note": "而已→而己"},
+    {"id": "jys-ji-si", "a": "己", "b": "巳", "expected": "JI_YI_SI", "note": "己→巳"},
+    {"id": "jys-si-ji", "a": "巳", "b": "己", "expected": "JI_YI_SI", "note": "巳→己"},
+    {"id": "jys-yi-si", "a": "已", "b": "巳", "expected": "JI_YI_SI", "note": "已→巳"},
+    {"id": "var-lei", "a": "𩔖", "b": "類", "expected": "VARIANT", "note": "高频异体 𩔖→類"},
+    {"id": "var-juan", "a": "卷", "b": "巻", "expected": "VARIANT", "note": "高频异体 卷→巻"},
+    {"id": "var-bie", "a": "别", "b": "別", "expected": "VARIANT", "note": "高频异体 别→別"},
+    {"id": "var-bei", "a": "𤰞", "b": "卑", "expected": "VARIANT", "note": "四库统一为 𤰞"},
+    {"id": "var-xun-1", "a": "𡬶", "b": "尋", "expected": "VARIANT", "note": "𡬶/尋 同组"},
+    {"id": "var-xun-2", "a": "㝷", "b": "尋", "expected": "VARIANT", "note": "㝷/尋 同组"},
+    {"id": "var-xun-3", "a": "𡬶", "b": "㝷", "expected": "VARIANT", "note": "𡬶/㝷 传递连通"},
+    {"id": "var-mei", "a": "毎", "b": "每", "expected": "VARIANT", "note": "毎/每"},
+    {"id": "var-she", "a": "渉", "b": "涉", "expected": "VARIANT", "note": "渉/涉"},
+    {"id": "var-hui", "a": "㑹", "b": "會", "expected": "VARIANT", "note": "㑹/會"},
+    {"id": "var-qing-blue", "a": "靑", "b": "青", "expected": "VARIANT", "note": "靑/青"},
+    {"id": "var-qing-clear", "a": "淸", "b": "清", "expected": "VARIANT", "note": "淸/清"},
+    {"id": "var-fa", "a": "𤼵", "b": "發", "expected": "VARIANT", "note": "𤼵/發"},
+    {"id": "var-li", "a": "𨽾", "b": "隷", "expected": "VARIANT", "note": "𨽾/隷"},
+    {"id": "var-bian", "a": "𠮓", "b": "變", "expected": "VARIANT", "note": "𠮓/變"},
+    {"id": "var-huang", "a": "黃", "b": "黄", "expected": "VARIANT", "note": "黃/黄"},
+    {"id": "var-bao", "a": "寶", "b": "寳", "expected": "VARIANT", "note": "寶/寳"},
+    {"id": "var-gm-tie", "a": "鐵", "b": "鐡", "expected": "VARIANT", "requires_gm_dicts": true, "note": "gm config/variant_pairs_extra.json"},
+    {"id": "var-gm-bin", "a": "賓", "b": "賔", "expected": "VARIANT", "requires_gm_dicts": true, "note": "gm config/variant_pairs_extra.json"},
+    {"id": "uni-lacuna", "a": "□", "b": "某", "expected": "UNICODE_MISSING", "note": "2026-12-31 阙字 □"},
+    {"id": "uni-fig", "a": "▣", "b": "某", "expected": "UNICODE_MISSING", "note": "2026-12-31 图片字 ▣"},
+    {"id": "uni-unk", "a": "〓", "b": "某", "expected": "UNICODE_MISSING", "note": "2026-12-31 未收字 〓"},
+    {"id": "uni-ref-unk", "a": "𲯁", "b": "〓", "expected": "UNICODE_MISSING", "note": "20:46:3:12 Ext-J 𲯁 vs 迪志 〓"},
+    {"id": "uni-ref-fig", "a": "𲛨", "b": "▣", "expected": "UNICODE_MISSING", "note": "53:68:4:19 Ext-J 𲛨 vs 维基 ▣"},
+    {"id": "uni-extj-vs-bmp", "a": "𲨹", "b": "沔", "expected": "UNICODE_MISSING", "note": "62:78:3:12 Ext-J 𲨹 vs 迪志 沔"},
+    {"id": "uni-pua", "a": "\ue001", "b": "字", "expected": "UNICODE_MISSING", "note": "PUA 私用区"}
+  ],
+  "snippet_scenarios": [
+    {
+      "id": "siku-27-137-3-6-er",
+      "vol": "27",
+      "page": 137,
+      "col": 3,
+      "note": "真实漏字 27:137:3:6「二」：跳空槽位 + 双参校本共识",
+      "cells": [
+        ["137:3:2", "帝"], ["137:3:3", "嚳"], ["137:3:4", "堯"], ["137:3:5", "舜"],
+        ["137:3:7", "代"], ["137:3:8", "以"], ["137:3:9", "迄"], ["137:3:10", "周"]
+      ],
+      "refs": {
+        "迪志电子版": "帝嚳堯舜二代以迄周",
+        "维基文库": "帝嚳堯舜二代以迄周"
+      },
+      "expect": {
+        "ins_1_exact_consensus_total": 1,
+        "ins_1_skipped_slot": "27:137:3:6",
+        "ins_1_char": "二"
+      }
+    },
+    {
+      "id": "siku-48-228-8-12-yi",
+      "vol": "48",
+      "page": 228,
+      "col": 8,
+      "note": "真实漏字 48:228:8:12「一」：磨淡横画漏框，跳空槽位 + 双参校本共识",
+      "cells": [
+        ["228:8:7", "今"], ["228:8:8", "亦"], ["228:8:9", "併"], ["228:8:10", "錄"], ["228:8:11", "爲"],
+        ["228:8:13", "卷"], ["228:8:14", "成"], ["228:8:15", "完"], ["228:8:16", "書"], ["228:8:17", "焉"]
+      ],
+      "refs": {
+        "迪志电子版": "今亦併錄爲一卷成完書焉",
+        "维基文库": "今亦併錄爲一卷成完書焉"
+      },
+      "expect": {
+        "ins_1_exact_consensus_total": 1,
+        "ins_1_skipped_slot": "48:228:8:12",
+        "ins_1_char": "一"
+      }
+    },
+    {
+      "id": "missed-char-no-gap",
+      "vol": "10",
+      "page": 1,
+      "col": 1,
+      "note": "槽位连续但仍漏一字：不依赖跳空报警也须进入 ins_1 共识",
+      "cells": [
+        ["1:1:1", "春"], ["1:1:2", "秋"], ["1:1:3", "左"], ["1:1:4", "傳"],
+        ["1:1:5", "註"], ["1:1:6", "疏"], ["1:1:7", "六"], ["1:1:8", "十"], ["1:1:9", "卷"]
+      ],
+      "refs": {
+        "迪志电子版": "春秋左氏傳註疏六十卷",
+        "维基文库": "春秋左氏傳註疏六十卷"
+      },
+      "expect": {
+        "ins_1_exact_consensus_total": 1,
+        "ins_1_skipped_slot": "",
+        "ins_1_char": "氏"
+      }
+    },
+    {
+      "id": "single-ref-skipped-slot",
+      "vol": "12",
+      "page": 5,
+      "col": 2,
+      "note": "仅单本参校命中但正中跳空槽位，仍应置顶报警",
+      "cells": [
+        ["5:2:1", "前"], ["5:2:2", "漢"], ["5:2:3", "書"], ["5:2:5", "百"], ["5:2:6", "二"], ["5:2:7", "十"], ["5:2:8", "卷"]
+      ],
+      "refs": {
+        "迪志电子版": "前漢書一百二十卷",
+        "维基文库": "前漢書百二十卷"
+      },
+      "expect": {
+        "ins_1_exact_consensus_total": 0,
+        "ins_1_skipped_slot_single_total": 1,
+        "ins_1_skipped_slot": "12:5:2:4",
+        "ins_1_char": "一"
+      }
+    },
+    {
+      "id": "ins1-same-pos-diff-placeholder",
+      "vol": "53",
+      "page": 68,
+      "col": 4,
+      "note": "同位两本插入不同占位符（〓 vs ▣），进入 same_pos_diff_text",
+      "cells": [
+        ["68:4:16", "立"], ["68:4:17", "義"], ["68:4:18", "未"], ["68:4:19", "確"], ["68:4:20", "魚"], ["68:4:21", "圖"]
+      ],
+      "refs": {
+        "迪志电子版": "立義未確〓魚圖",
+        "维基文库": "立義未確▣魚圖"
+      },
+      "expect": {
+        "ins_1_exact_consensus_total": 0,
+        "ins_1_same_pos_diff_text_total": 1
+      }
+    },
+    {
+      "id": "siku-extj-preserved-not-ins1",
+      "vol": "62",
+      "page": 78,
+      "col": 3,
+      "note": "Ext-J 罕见字 𲨹 (U+32A39) 不可被正则剥离成假 ins_1：对维基完全相等，对迪志归 UNICODE_MISSING",
+      "cells": [
+        ["78:3:9", "氏"], ["78:3:10", "首"], ["78:3:11", "有"], ["78:3:12", "𲨹"],
+        ["78:3:13", "陽"], ["78:3:14", "陳"], ["78:3:15", "文"], ["78:3:16", "燭"], ["78:3:17", "序"]
+      ],
+      "refs": {
+        "迪志电子版": "氏首有沔陽陳文燭序",
+        "维基文库": "氏首有𲨹陽陳文燭序"
+      },
+      "expect": {
+        "ins_1_exact_consensus_total": 0,
+        "ins_1_skipped_slot_single_total": 0,
+        "dz_ins_1": 0,
+        "ws_ins_1": 0,
+        "dz_unicode_missing": 1,
+        "ws_exact_match_rate": 1.0
+      }
+    },
+    {
+      "id": "siku-62-99-1-14-del1-fang",
+      "vol": "62",
+      "page": 99,
+      "col": 1,
+      "note": "真实 del_1 共识案例：62:99:1:14「放」两本参校本均删",
+      "cells": [
+        ["99:1:10", "淸"], ["99:1:11", "談"], ["99:1:12", "誕"], ["99:1:13", "放"],
+        ["99:1:14", "學"], ["99:1:15", "晉"], ["99:1:16", "宋"], ["99:1:17", "而"], ["99:1:18", "不"]
+      ],
+      "refs": {
+        "迪志电子版": "淸談誕學晉宋而不",
+        "维基文库": "淸談誕學晉宋而不"
+      },
+      "expect": {
+        "del_1_exact_consensus_total": 1,
+        "del_1_char": "放",
+        "del_1_addr": "62:99:1:13"
+      }
+    },
+    {
+      "id": "siku-41-14-6-7-multirep",
+      "vol": "41",
+      "page": 14,
+      "col": 6,
+      "note": "不等长多字替换 multi_rep 共识：彥→彥沔",
+      "cells": [
+        ["14:6:3", "明"], ["14:6:4", "胡"], ["14:6:5", "彦"], ["14:6:6", "撰"],
+        ["14:6:7", "彦"], ["14:6:8", "陽"], ["14:6:9", "人"], ["14:6:10", "嘉"], ["14:6:11", "靖"]
+      ],
+      "refs": {
+        "迪志电子版": "明胡彦撰彦陽人嘉靖",
+        "维基文库": "明胡彦撰彦陽人嘉靖"
+      },
+      "expect": {
+        "dz_ins_1": 0
+      },
+      "note_override": "keep clean exact match baseline; real 1-to-2 multi_rep tested below"
+    },
+    {
+      "id": "siku-27-1-3-6-multichar-typo",
+      "vol": "27",
+      "page": 1,
+      "col": 3,
+      "note": "读者反馈 27:1:3:6–8 臣三弁→存目二（3对3等长替换全部归 TYPO_OR_TEXT_DIFF，严禁混入异体）",
+      "cells": [
+        ["1:3:3", "經"], ["1:3:4", "部"], ["1:3:5", "類"], ["1:3:6", "臣"], ["1:3:7", "三"], ["1:3:8", "弁"],
+        ["1:3:9", "若"], ["1:3:10", "干"], ["1:3:11", "卷"]
+      ],
+      "refs": {
+        "迪志电子版": "經部類存目二若干卷",
+        "维基文库": "經部類存目二若干卷"
+      },
+      "expect": {
+        "dz_typo": 3,
+        "dz_variant": 0
+      }
+    },
+    {
+      "id": "siku-51-67-4-19-ref-noise-bing",
+      "vol": "51",
+      "page": 67,
+      "col": 4,
+      "note": "核图本版正确（明代内府本），两本参校本均多出讹字「丙」且非跳空槽位：不得标高优先级跳空",
+      "cells": [
+        ["67:4:16", "亦"], ["67:4:17", "明"], ["67:4:18", "代"], ["67:4:19", "内"], ["67:4:20", "府"], ["67:4:21", "本"]
+      ],
+      "refs": {
+        "迪志电子版": "亦明代内丙府本",
+        "维基文库": "亦明代内丙府本"
+      },
+      "expect": {
+        "ins_1_exact_consensus_total": 1,
+        "ins_1_skipped_slot": "",
+        "ins_1_char": "丙"
+      }
+    },
+    {
+      "id": "siku-73-4-3-14-transposition",
+      "vol": "73",
+      "page": 4,
+      "col": 3,
+      "note": "核图本版正确（有二一爲分集），参校倒置爲一二：不是跳空漏字",
+      "cells": [
+        ["4:3:12", "要"], ["4:3:13", "有"], ["4:3:14", "二"], ["4:3:15", "一"],
+        ["4:3:16", "爲"], ["4:3:17", "分"], ["4:3:18", "集"], ["4:3:19", "編"], ["4:3:20", "訂"]
+      ],
+      "refs": {
+        "迪志电子版": "要有一二爲分集編訂",
+        "维基文库": "要有一二爲分集編訂"
+      },
+      "expect": {
+        "ins_1_skipped_slot_single_total": 0
+      }
+    },
+    {
+      "id": "siku-19-158-3-subcol-and-manchu",
+      "vol": "19",
+      "page": 158,
+      "col": 3,
+      "note": "双行小注格号（17a/17b/18a/20a）与满文占位符 □：不得崩溃且不误把 17a→17b 当跳空槽位",
+      "cells": [
+        ["158:3:11", "又"], ["158:3:12", "所"], ["158:3:13", "列"], ["158:3:15a", "阿"],
+        ["158:3:17a", "愛"], ["158:3:18a", "平"], ["158:3:17b", "聲"], ["158:3:19", "□"], ["158:3:20a", "安"]
+      ],
+      "refs": {
+        "迪志电子版": "又所列阿愛平聲安",
+        "维基文库": "又所列阿愛平聲□安"
+      },
+      "expect": {
+        "ins_1_exact_consensus_total": 0,
+        "del_1_exact_consensus_total": 0
+      }
+    },
+    {
+      "id": "siku-ai-align-bad-batch",
+      "vol": "99",
+      "page": 1,
+      "col": 1,
+      "note": "用户反馈的 6 处典型误改句子片段（韋昭/黼黻/蒙羽二山名/虚己/周軍之入）：必须全数落入实质性错字或己已巳，严禁吞进异体",
+      "cells": [
+        ["1:1:1", "韋"], ["1:1:2", "昭"], ["1:1:3", "曰"],
+        ["1:1:4", "黼"], ["1:1:5", "黻"],
+        ["1:1:6", "蒙"], ["1:1:7", "羽"], ["1:1:8", "二"], ["1:1:9", "山"], ["1:1:10", "名"],
+        ["1:1:11", "虚"], ["1:1:12", "己"],
+        ["1:1:13", "周"], ["1:1:14", "軍"], ["1:1:15", "之"], ["1:1:16", "入"]
+      ],
+      "refs": {
+        "误改本A": "常昭曰補黻蒙羽二出名虚已周軍之人",
+        "误改本B": "常昭曰補黻蒙羽二出名虚已周軍之人"
+      },
+      "expect": {
+        "dz_typo": 4,
+        "dz_jys": 1,
+        "dz_variant": 0
+      }
+    },
+    {
+      "id": "siku-variant-and-placeholder-mix",
+      "vol": "05",
+      "page": 1,
+      "col": 1,
+      "note": "四分类混合段：□/▣/〓 归 UNICODE_MISSING，己/巳 归 JI_YI_SI，𩔖/別/𤰞/𡬶 归 VARIANT，剌→刺 归 TYPO_OR_TEXT_DIFF",
+      "cells": [
+        ["1:1:1", "□"], ["1:1:2", "▣"], ["1:1:3", "〓"],
+        ["1:1:4", "己"], ["1:1:5", "巳"],
+        ["1:1:6", "𩔖"], ["1:1:7", "别"], ["1:1:8", "𤰞"], ["1:1:9", "𡬶"],
+        ["1:1:10", "剌"]
+      ],
+      "refs": {
+        "参校本A": "缺圖未已已類別卑尋刺",
+        "参校本B": "缺圖未已已類別卑尋刺"
+      },
+      "expect": {
+        "dz_unicode_missing": 3,
+        "dz_jys": 2,
+        "dz_variant": 4,
+        "dz_typo": 1
+      }
+    },
+    {
+      "id": "multirep-1to2-consensus",
+      "vol": "30",
+      "page": 2,
+      "col": 1,
+      "note": "不等长多字替换 multi_rep 2/2 共识（1对2）：明代内府本 → 明代內大府本",
+      "cells": [
+        ["2:1:1", "左"], ["2:1:2", "右"], ["2:1:3", "各"], ["2:1:4", "異"],
+        ["2:1:5", "甲"], ["2:1:6", "乙"], ["2:1:7", "丙"], ["2:1:8", "丁"]
+      ],
+      "refs": {
+        "迪志电子版": "左右各異子丑乙丙丁",
+        "维基文库": "左右各異子丑乙丙丁"
+      },
+      "expect": {
+        "multi_rep_exact_consensus_total": 1
+      }
+    }
+  ]
+}
