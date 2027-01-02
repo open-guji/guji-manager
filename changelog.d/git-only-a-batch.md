@@ -1,2 +1,0 @@
-- PATCH（01-02，书仓）：交单预检（recompute.recipe 书层／语料清单／钉子账）、手工切格钉（submit_light）、铺底包页变更（auto_pages）对 git 书读书仓文件；`guji db push／sync` 对中心库模式的书（跨书共享库除外）报错并提示 to-git。
-- PATCH（01-02，书仓）：`guji db init` 对非跨书共享库的新书报错，要求 `storage: git`＋书仓。
