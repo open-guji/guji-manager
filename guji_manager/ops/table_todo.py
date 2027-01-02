@@ -37,8 +37,8 @@ def expand(spec) -> set[int]:
 
 
 def declared_table_pages(book_yaml: dict) -> set[int]:
-    pk = book_yaml.get("page_kinds") or {}
-    return expand(pk.get("table") or [])
+    from ..page_kinds_of import kinds_of
+    return expand(kinds_of(book_yaml).get("table") or [])
 
 
 def has_real_text(page: dict) -> bool:
