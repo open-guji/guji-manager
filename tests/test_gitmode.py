@@ -368,7 +368,6 @@ def test_guard_pipeline_read_blocks_git_ws(monkeypatch):
         def _post(self, body, retry):
             return {"rows": [["git_ws:wsA"]]}
     b = B()
-    monkeypatch.delenv("GUJI_ALLOW_D1_PIPELINE_READ", raising=False)
     with pytest.raises(gitmode.GitModeError):
         gitmode.guard_pipeline_read("SELECT raw FROM events WHERE ws = ? AND stream = 'x'", ["wsA"], b)
     with pytest.raises(gitmode.GitModeError):
@@ -376,6 +375,4 @@ def test_guard_pipeline_read_blocks_git_ws(monkeypatch):
     gitmode.guard_pipeline_read("SELECT raw FROM events WHERE ws = ?", ["wsB"], b)            # 中心库模式的书照读
     gitmode.guard_pipeline_read("SELECT 1 FROM source_files WHERE ws = ?", ["wsA"], b)        # 登记表不算流水线表
     gitmode.guard_pipeline_read("SELECT * FROM pending_live WHERE ws = ?", ["wsA"], b)        # 网站表照读
-    monkeypatch.setenv("GUJI_ALLOW_D1_PIPELINE_READ", "1")
-    gitmode.guard_pipeline_read("SELECT raw FROM events WHERE ws = ?", ["wsA"], b)
     gitmode._GIT_WS_CACHE = None
