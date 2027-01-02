@@ -4,6 +4,11 @@
 
 ## [Unreleased]
 
+## [0.8.256] - 测试中
+
+- PATCH（01-02，书仓）：交单预检（recompute.recipe 书层／语料清单／钉子账）、手工切格钉（submit_light）、铺底包页变更（auto_pages）对 git 书读书仓文件；`guji db push／sync` 对中心库模式的书（跨书共享库除外）报错并提示 to-git。
+- PATCH（01-02，书仓）：`guji db init` 对非跨书共享库的新书报错，要求 `storage: git`＋书仓。
+
 ## [0.8.255] - 测试中
 
 - PATCH（01-02，书仓）：land-web 轮对 git 模式的书不再整本跳过——配了 GUJI_WORKSPACE_TOKEN 时克隆书仓到 <land-web 根>/repos/<目录名>、核推送权限、把 GUJI_WORKSPACE 指它，落票事件与书文经 db push --only 走 git；没配令牌仍跳过。
