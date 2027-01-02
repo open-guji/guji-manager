@@ -1,1 +1,0 @@
-- PATCH（2027-01-01，CV3）：`round_check.pending_facts` 取库首位时，备选切法的列改读 `alt_columns`，不再取到主切法同号的邻格。

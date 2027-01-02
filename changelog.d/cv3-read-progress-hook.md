@@ -1,1 +1,0 @@
-- PATCH（2027-01-01，CV3）：识字遥测补三样。①钩子 `read_progress` 漏登入口点，标 main 后其实一次没跑过，补进 `pyproject.toml`（重装 manager 才生效）并加测试守着；②包里多取 `char_decide`，cv 据此出「刻例投票」「库有把握却与定字不符」；③新键 `read_lib.borrow_behind`：借的共享刻例库不是最新版（只报数，换库会让整册从 3a 过期）。写库改成一批提交，一册从 90 秒降到 13 秒。

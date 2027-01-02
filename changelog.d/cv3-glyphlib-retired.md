@@ -1,1 +1,0 @@
-- PATCH（2027-01-01，CV3）：共享刻例库（`glyphlib-*`）加停用名单 `config/glyphlib_retired.tsv`（194 例）：来源书已停用或改标的刻例，借库时剔掉，借库签名带名单摘要（名单一变 glyph.db 自动重建）；中心库里的共享库不动，钉快照号的借法不剔。查新增：`python -m guji_manager.ops.glyphlib_retired --lib … --src …`（有新增退出码 1）。479 格对照：v1 首位认对 297→297，v2 405→406。
