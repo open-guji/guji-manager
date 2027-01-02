@@ -47,9 +47,20 @@ def is_git_mode(ws_dir: Path | str | None) -> bool:
 
 def _git(ws_dir: Path, *args: str, check: bool = True, timeout: int = 900) -> subprocess.CompletedProcess:
     ident = ["-c", "user.name=guji-manager", "-c", "user.email=guji-manager@users.noreply.github.com"]   # 变基要提交者身份（CI／新机器没配）
-    r = subprocess.run(["git", "-C", str(ws_dir), *ident, *args], capture_output=True, text=True, timeout=timeout)
+    tok = os.environ.get(TOKEN_ENV)
+    auth: list[str] = []
+    if tok and args and args[0] in ("push", "pull", "fetch"):
+        # Actions 里环境变量已有 book-text 用的 github.com extraheader（GH_FULL_ACCESS_TOKEN，对书仓只读）：推拉书仓要用书仓令牌，
+        # 不然 check_push_access 过了、真推却 403（01-01 康熙）。先清空再设。
+        import base64
+        hdr = "AUTHORIZATION: basic " + base64.b64encode(f"x-access-token:{tok}".encode()).decode()
+        auth = ["-c", "http.https://github.com/.extraheader=", "-c", f"http.https://github.com/.extraheader={hdr}"]
+    r = subprocess.run(["git", "-C", str(ws_dir), *ident, *auth, *args], capture_output=True, text=True, timeout=timeout)
     if check and r.returncode != 0:
-        raise GitModeError(f"git {' '.join(args[:3])} 失败：{(r.stderr or r.stdout).strip()[:400]}")
+        msg = (r.stderr or r.stdout).strip()[:400]
+        raise GitModeError(f"git {' '.join(args[:3])} 失败：{msg.replace(tok, '***') if tok else msg}")
+    if tok and r.returncode != 0:
+        r.stderr = (r.stderr or "").replace(tok, "***")
     return r
 
 

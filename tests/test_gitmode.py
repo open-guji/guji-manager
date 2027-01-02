@@ -335,3 +335,27 @@ def test_ws_id_of_reads_marker_then_workspace_yaml(tmp_path):
     assert gitmode.ws_id_of(a) == "zz"                 # 中心库模式：标记优先
     with pytest.raises(FileNotFoundError):
         gitmode.ws_id_of(tmp_path / "plain")
+
+
+def test_git_network_ops_use_workspace_token(tmp_path, monkeypatch):
+    """Actions 里环境变量带 book-text 的 extraheader（对书仓只读）：push／pull／fetch 书仓要改用 GUJI_WORKSPACE_TOKEN（01-01 康熙收完 403）。"""
+    seen = []
+    real = subprocess.run
+
+    def spy(cmd, *a, **k):
+        seen.append(list(cmd))
+        return real(cmd, *a, **k)
+
+    monkeypatch.setattr(gitmode.subprocess, "run", spy)
+    monkeypatch.setenv(gitmode.TOKEN_ENV, "s3cret")
+    _run("git", "init", "-q", "-b", "main", cwd=tmp_path)
+    gitmode._git(tmp_path, "fetch", "-q", "origin", check=False)
+    gitmode._git(tmp_path, "status", check=False)
+    net = [c for c in seen if "fetch" in c]
+    assert net and any(a.startswith("http.https://github.com/.extraheader=AUTHORIZATION") for a in net[0])
+    st = [c for c in seen if "status" in c]
+    assert st and not any("extraheader" in a for a in st[0])
+    monkeypatch.delenv(gitmode.TOKEN_ENV)
+    seen.clear()
+    gitmode._git(tmp_path, "fetch", "-q", "origin", check=False)
+    assert not any("extraheader" in a for a in seen[0])
