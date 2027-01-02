@@ -528,6 +528,7 @@
    "expires": "2027-02-28",
    "maps_to": "ops/github_mirror.py 旁路备份；稳定后并进 config/resources.json 或删开关"
   },
+  "GUJI_ALLOW_OLD_PAGE_SYNTAX": {"reason": "page_layout 迁移过渡：cv≥0.12.71 读未迁册的旧页级写法会报错，=1 时放行（收单试跑指定 cv_tag 时开）；ZG／CV0 定顺序", "expires": "2027-02-15", "maps_to": "cv 的同名开关；全部册迁到 page_layout 后删"}, 
   "GUJI_UID_RENUMBER_RETIRED": {
    "reason": "uid advance：要复活 book-text 已作废号的格改发新号（=1 开，缺省关照旧拒写）；汉书 31／32／35、07 第 2 页入账用（7ee78f64）",
    "expires": "2027-01-31",
