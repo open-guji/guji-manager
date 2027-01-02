@@ -1,0 +1,1 @@
+- PATCH（01-02，书仓）：land-web 轮对 git 模式的书不再整本跳过——配了 GUJI_WORKSPACE_TOKEN 时克隆书仓到 <land-web 根>/repos/<目录名>、核推送权限、把 GUJI_WORKSPACE 指它，落票事件与书文经 db push --only 走 git；没配令牌仍跳过。
