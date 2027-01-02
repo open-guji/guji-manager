@@ -117,6 +117,7 @@ jobs:
           GUJI_CV_REPO: ${{ github.workspace }}/open-guji-cv
           GH_TOKEN: ${{ secrets.GH_FULL_ACCESS_TOKEN }}
           GH_FULL: ${{ secrets.GH_FULL_ACCESS_TOKEN }}
+          GUJI_WORKSPACE_TOKEN: ${{ secrets.PERSONAL_PROFILE_TOKEN }}   # 推 guji-workspace 书仓（git 模式书；GH_FULL_ACCESS_TOKEN 对该组织只读）。注意：land_web_loop 目前对 git 书仍整本跳过，这行只是备好令牌
           BOOKS: ${{ inputs.books }}
         run: |
           # book-text 部分克隆／推 dev 的令牌只放环境变量，不写进 .git/config
