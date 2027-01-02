@@ -20,7 +20,6 @@ EXEMPT = {
     "eval/read_progress.py": "写 progress_metric（看板）",
     "iterate/progress_rounds.py": "写 progress_*（看板）",
     "ops/progress_versions.py": "写 progress_*（看板）",
-    "recompute/ledger.py": "写 recompute_* 表",
     "heartbeat.py": "写执行机心跳（任务库）",
     "jobs/perf_push.py": "写任务库性能表",
     "jobs/store.py": "写任务库（guji-jobs）",

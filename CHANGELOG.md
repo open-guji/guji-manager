@@ -4,6 +4,10 @@
 
 ## [Unreleased]
 
+## [0.8.258] - 测试中
+
+- PATCH（01-02，书仓）：`ruling_void` 对 git 书改读书仓 rulings／events 文件，实删＝改文件＋u_void 留档＋提交推送（text_decision 按设计仍在 D1 一并撤）；`central_gc` 不列书仓为真源的书的包（保留依据在书仓里）；删掉已停用的重算循环（recompute workflow、`guji recompute`、recompute 的 cli／loop／plan／ledger／nochange 及 triggers 里读中心库 changes 的扫描、收单里按重算账排除册的一步）和三个读中心库 events 的一次性回填命令行（level_backfill／ai_ctx_backfill／human_ctx_backfill 的 main；纯函数留着）。git 历史里可找回。
+
 ## [0.8.256] - 测试中
 
 - PATCH（01-02，书仓）：交单预检（recompute.recipe 书层／语料清单／钉子账）、手工切格钉（submit_light）、铺底包页变更（auto_pages）对 git 书读书仓文件；`guji db push／sync` 对中心库模式的书（跨书共享库除外）报错并提示 to-git。

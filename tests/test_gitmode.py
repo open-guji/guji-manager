@@ -425,3 +425,29 @@ def test_refuse_new_d1_book_init(tmp_path):
     cli_db._refuse_new_d1_book(tmp_path)
     (tmp_path / "workspace.yaml").write_text("id: glyphlib-x-v1\n")
     cli_db._refuse_new_d1_book(tmp_path)
+
+
+def test_ruling_void_git_mode_edits_repo_files(tmp_path, monkeypatch, capsys):
+    """git 书撤文意裁定：读书仓 rulings 文件、实删时改文件＋追加 u_void 留档并提交推送，不连中心库 events。"""
+    import json
+    import subprocess
+    from guji_manager.datastore import ruling_void as RV
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "workspace.yaml").write_text("id: wsV\nstorage: git\n")
+    (repo / "feedback/rulings").mkdir(parents=True)
+    ev = lambda i, k, u: json.dumps({"id": i, "kind": "ctx_ruling", "batch": "b1", "target": {"key": k},
+                                     "payload": {"cell": k, "u": u, "book": "04", "char": "已"}}, ensure_ascii=False)
+    (repo / "feedback/rulings/b1.jsonl").write_text(ev("e1", "04:3:1:1", 7) + "\n" + ev("e2", "04:3:1:2", 8) + "\n")
+    for c in (["init", "-q", "-b", "main"], ["add", "-A"], ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "i"]):
+        subprocess.run(["git", "-C", str(repo), *c], check=True)
+    pushed = {}
+    monkeypatch.setattr(gitmode, "push", lambda d, **kw: pushed.update(kw) or {"pushed": True})
+    monkeypatch.setenv("GUJI_WORKSPACE", str(repo))
+    RV.main(["--ws", "wsV", "--u", "04:7", "--by", "t", "--reason", "测试原因一条", "--apply", "--ticket", "T-1", "--approval", "A-1"])
+    out = json.loads(capsys.readouterr().out)
+    assert out["mode"] == "git" and out["drop"] == 1 and out["applied"]
+    left = (repo / "feedback/rulings/b1.jsonl").read_text()
+    assert "e1" not in left and "e2" in left
+    assert "e1" in (repo / "feedback/lists/u_void/04.jsonl").read_text()
+    assert pushed["only"] == ["feedback/lists/u_void/04.jsonl", "feedback/rulings/b1.jsonl"]

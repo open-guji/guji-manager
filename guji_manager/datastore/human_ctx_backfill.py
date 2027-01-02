@@ -15,7 +15,6 @@
 from __future__ import annotations
 
 import json
-from collections import Counter
 
 RULINGS = "feedback/rulings/"
 BASIS = "GM2 2026-12-01 按 payload.model 回填（CV0 要、CV3 核查）"
@@ -90,90 +89,3 @@ def check_import(ir: dict, n_rows: int, n_files: int) -> None:
             bad.append(f"{tbl} {c}")
     if bad:
         raise SystemExit("差分超出预期，不写：" + "；".join(bad))
-
-
-def _ws_with_hits(cur) -> dict[str, list[str]]:
-    ms, bs = sorted(_models()), sorted(_batches())
-    cur.execute("SELECT ws, src_path FROM ctx_ruling WHERE json_extract(raw, '$.payload.level') IS NULL AND ("
-                "json_extract(raw, '$.payload.model') IN (" + ", ".join(["%s"] * len(ms)) + ") OR "
-                "(CASE WHEN instr(json_extract(raw, '$.batch'), '~') > 0 THEN substr(json_extract(raw, '$.batch'), 1, instr(json_extract(raw, '$.batch'), '~') - 1) ELSE json_extract(raw, '$.batch') END) IN ("
-                + ", ".join(["%s"] * len(bs)) + ")) GROUP BY ws, src_path ORDER BY ws, src_path", ms + bs)
-    out: dict[str, list[str]] = {}
-    for ws, p in cur.fetchall():
-        out.setdefault(ws, []).append(p)
-    return out
-
-
-def main(argv=None) -> None:
-    import argparse
-    import sys
-    import tempfile
-    from pathlib import Path
-
-    from .._cv import connect, import_scans, scan_files
-    from .._cv import materialize_materialize as materialize
-    from ..datastore.sqlsource import SqlSource
-    from ..feedback.levels import is_ai_by
-
-    ap = argparse.ArgumentParser(prog="python -m guji_manager.datastore.human_ctx_backfill",
-                                 description=__doc__.splitlines()[0])
-    ap.add_argument("--by", required=True, help="判这些字的人（账号名，如 sheldon）")
-    ap.add_argument("--ws", action="append", default=None, help="只回填这些工作区（缺省：库里有这类行的全部）")
-    ap.add_argument("--basis", default=BASIS, help="记进 payload.level_backfill 的依据")
-    ap.add_argument("--apply", action="store_true", help="实回填（不加只演练）")
-    args = ap.parse_args(argv)
-    if is_ai_by(args.by):
-        raise SystemExit(f"--by 要写人的账号，不能是 AI 名：{args.by!r}")
-    conn = connect()
-    src = SqlSource(conn)
-    hits = _ws_with_hits(conn.cursor())
-    conn.commit()
-    if args.ws:
-        hits = {w: p for w, p in hits.items() if w in set(args.ws)}
-    rep = {"by": args.by, "apply": args.apply, "workspaces": {}}
-    for ws, paths in hits.items():
-        rev = src.status()
-        with tempfile.TemporaryDirectory() as tmp:
-            materialize(src, ws, tmp, prefixes=("workspace.yaml", *paths), with_images=False)
-            root = Path(tmp)
-            files = {f.relative_to(root).as_posix(): f.read_bytes() for f in root.rglob("*") if f.is_file()}
-        p = plan_files(files, args.by, args.basis)
-        w = {"rev": rev, "rows": len(p["rows"]), "files": sorted(p["changed"]),
-             "by_model": dict(Counter(r["model"] for r in p["rows"])),
-             "by_batch": dict(Counter(r["batch"] for r in p["rows"])), "list": p["rows"]}
-        rep["workspaces"][ws] = w
-        if not p["changed"]:
-            continue
-        sc = scan_files([*((k, (lambda b=v: b)) for k, v in p["changed"].items()),
-                         ("workspace.yaml", (lambda b=files["workspace.yaml"]: b))], ws)
-        sc.ws = ws
-        only = set(p["changed"])
-
-        def guard(cur, ws=ws, rev=rev):
-            if cur.conn.changes_since(ws, rev):
-                raise SystemExit(f"{ws} 在 rev {rev} 之后有新写入；重跑")
-
-        conn.commit()
-        dry = import_scans(conn, [sc], label=f"human_ctx_backfill:{ws}@{rev}", actor="human_ctx_backfill",
-                           dry_run=True, source="migrate", guard=guard, only_paths=only)
-        w["import_plan"] = dry.as_dict()
-        check_import(w["import_plan"], len(p["rows"]), len(only))
-        if args.apply:
-            conn.commit()
-            ir = import_scans(conn, [sc], label=f"human_ctx_backfill:{ws}@{rev}", actor="human_ctx_backfill",
-                              dry_run=False, source="migrate", guard=guard, only_paths=only)
-            w["import"] = {k: ir.as_dict()[k] for k in ("import_id", "rev_from", "rev_to", "per_table")}
-            if not _wc_changes_since(src, ws, rev, limit=1):
-                raise SystemExit(f"{ws}：写完库里没有新变更，写入没生效")
-    rep["total"] = sum(w["rows"] for w in rep["workspaces"].values())
-    json.dump(rep, sys.stdout, ensure_ascii=False, indent=1, default=str)
-    print()
-
-
-if __name__ == "__main__":
-    main()
-
-
-def _wc_changes_since(src, ws, rev, limit=None):
-    from guji_manager.datastore.workcopy import changes_since  # 分表兼容（见 workcopy.changes_since）
-    return changes_since(src, ws, rev, limit=limit)

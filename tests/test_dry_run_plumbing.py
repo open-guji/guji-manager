@@ -20,6 +20,8 @@ INTENTIONAL: dict[tuple[str, str, str], str] = {
     ("feedback/replay.py", "replay_admit_candidates", "glyphdb_admit"): "前面 `if dry_run or not todo: return` 已早退",
     ("feedback/replay.py", "replay_after_rebuild", "glyphdb_admit"): "条件里带 `not dry_run`",
     ("review_pages/char_review.py", "cmd_ingest", "route_and_consume"): "前面 `if a.dry_run: return` 已早退",
+    ("uid/promote.py", "sync", "advance"): "实写那一句故意不带：前面已用 dry_run=True 预演过，sync 本身没有 dry-run 入口（recompute 账的同名 advance 删后才成了全仓唯一）",
+    ("uid/promote.py", "_run", "advance"): "同上",
 }     # (文件相对包路径, 外层函数, 被调函数) → 理由
 
 

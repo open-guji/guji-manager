@@ -425,8 +425,17 @@ def main(argv: list[str] | None = None) -> int:
 
     src = _src(write=a.apply)
     packs, mains = list_packs(src, a.ws)
-    read_manifests(src, packs)
     from ._cv import connect
+    with connect() as conn:
+        cur = conn.cursor()
+        cur.execute("SELECT key FROM db_meta WHERE key LIKE 'git_ws:%'")
+        git_ws = {r[0][len("git_ws:"):] for r in cur.fetchall()}
+    skipped = sorted({k[0] for k in packs} & git_ws)
+    if skipped:      # 书仓为真源的书：冻结记录、线上单在书仓文件里，中心库读不到＝会把有人引用的包当成可删。这里一律不列、不删（01-02）
+        print(f"[central-gc] 书仓为真源的书不清：{' '.join(skipped)}（保留依据在书仓里，本工具只认中心库）", file=sys.stderr)
+        packs = {k: v for k, v in packs.items() if k[0] not in git_ws}
+        mains = {k: v for k, v in mains.items() if k[0] not in git_ws}
+    read_manifests(src, packs)
     with connect() as conn:
         refs = db_refs(conn, ws=a.ws)
     refs["bench"] = bench_snapshot_refs()
