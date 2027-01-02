@@ -1,0 +1,1 @@
+- PATCH（01-02，书仓）：读中心库流水线表（events／uid_ledger／ctx_ruling／verdicts／consumed／anchors／list_rows／file_chunks）而参数里有书仓为真源的工作区号，直接报 GitModeError，不再回空结果（`GUJI_ALLOW_D1_PIPELINE_READ=1` 放行，给迁移核对脚本）；收单的文意裁定检查对 git 书不再问中心库 ctx_ruling。

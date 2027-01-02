@@ -324,6 +324,7 @@ class HttpBackend:
         local = gitmode.local_read(sql, params)
         if local is not None:
             return local
+        gitmode.guard_pipeline_read(sql, params, self)
         def fetch(q):
             j = self._post({"query": {"sql": q, "params": params or []}}, retry=True)
             return j.get("columns") or [], [tuple(r) for r in j["rows"]]
