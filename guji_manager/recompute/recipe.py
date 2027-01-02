@@ -329,7 +329,21 @@ def _one(conn, sql: str, params) -> dict | None:
     return dict(zip(cols, r)) if r else None
 
 
+def _repo_file(ws: str, path: str) -> tuple[bool, bytes | None]:
+    """本机正带着书仓为真源的 ``ws``（GUJI_WORKSPACE）时，(True, 书仓里这个文件的字节或 None)；否则 (False, None)。
+    git 模式的书在中心库里没有 files／books／corpus_files 行，预检读书仓文件（01-02 只走书仓）。"""
+    from ..datastore import gitmode
+    repo = gitmode.local_repo(ws)
+    if repo is None:
+        return False, None
+    f = repo / path
+    return True, (f.read_bytes() if f.is_file() else None)
+
+
 def _file_raw(conn, ws: str, path: str) -> str | None:
+    is_repo, b = _repo_file(ws, path)
+    if is_repo:
+        return b.decode("utf-8") if b is not None else None
     r = _one(conn, "SELECT raw FROM files WHERE ws = %s AND src_path = %s", (ws, path))
     return r["raw"] if r else None
 
@@ -339,7 +353,8 @@ def book_layers_db(conn, ws: str, book: str) -> list | None:
     基础配置声明了配置组（``groups: {config: 组@版}``）时把组层放最前（组读 ``group-<组>`` 工作区的
     ``config/group/v<版>.yaml``，读不到回 None＝核不了）。册 yaml 读不到回 None。"""
     import yaml
-    row = _one(conn, "SELECT raw FROM books WHERE ws = %s AND book = %s", (ws, book))
+    is_repo, b = _repo_file(ws, f"books/{book}.yaml")
+    row = ({"raw": b.decode("utf-8")} if b is not None else None) if is_repo else _one(conn, "SELECT raw FROM books WHERE ws = %s AND book = %s", (ws, book))
     if not row:
         return None
     vol = yaml.safe_load(row["raw"]) or {}
@@ -364,6 +379,18 @@ def corpus_ledger_db(conn, ws: str, book: str) -> dict | None:
     return json.loads(raw) if raw else None
 
 
+class _RepoShaMap:
+    """书仓里文件的 sha256（按需算），接口同 ``{src_path: sha}`` 字典的 ``.get``。"""
+
+    def __init__(self, root):
+        self.root = root
+
+    def get(self, path, default=None):
+        import hashlib
+        f = self.root / str(path)
+        return hashlib.sha256(f.read_bytes()).hexdigest() if f.is_file() else default
+
+
 def corpus_verify_db(conn, ws: str):
     """返回 ``verify(book, n) -> 问题 | None``：按钉子账把总号 n 解出书库版本，拿书库清单里 ``root: ws`` 的条目
     （按 sha256）对中心库 ``corpus_files`` 的现行文件——执行机准备段按清单校验工作区文件，对不上就拒跑
@@ -372,6 +399,11 @@ def corpus_verify_db(conn, ws: str):
     cache: dict = {}
 
     def cur_files() -> dict[str, str]:
+        if "files" not in cache and _repo_file(ws, "workspace.yaml")[0]:
+            import hashlib
+            from ..datastore import gitmode
+            root = gitmode.local_repo(ws)
+            cache["files"] = _RepoShaMap(root)
         if "files" not in cache:
             c = conn.cursor()
             c.execute("SELECT src_path, sha256 FROM corpus_files WHERE ws = %s", (ws,))

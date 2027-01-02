@@ -16,6 +16,7 @@
 from __future__ import annotations
 
 import sys
+from pathlib import Path
 
 REPLAY_FROM = ("context_decide", "char_decide", "seed_admit")   # 定字收尾两名并认（cv P3 改名，历史任务单仍写旧名）
 
@@ -92,6 +93,25 @@ def base_rev(man: dict) -> int | None:
         return None
 
 
+def _event_rows_repo(repo) -> list:
+    """书仓为真源的书：事件／裁定在书仓 ``feedback/events``、``feedback/rulings`` 的 jsonl 里，没有中心库 rev。
+    取全部行（只会多算页、不会漏页：本函数的用处就是保守圈出可能变过的页）。"""
+    import json as _j
+    out = []
+    for sub in ("events", "rulings"):
+        for f in sorted((Path(repo) / "feedback" / sub).glob("*.jsonl")):
+            for ln in f.read_text(encoding="utf-8").splitlines():
+                if not ln.strip():
+                    continue
+                try:
+                    e = _j.loads(ln)
+                except ValueError:
+                    continue
+                out.append(({"unit": (e.get("target") or {}).get("unit"), "key": (e.get("target") or {}).get("key")},
+                            {"cell": (e.get("payload") or {}).get("cell")}))
+    return out
+
+
 def _event_rows_since(rev: int | None = None, since_ts: str | None = None):
     """中心库里 rev 之后（老包没记 rev 时改按 ``ingested_at`` 晚于包生成时间）新写入的反馈事件／裁定（人裁、AI 裁定、看图裁定）：[(target, payload)]。"""
     from .._cv import connect
@@ -100,6 +120,11 @@ def _event_rows_since(rev: int | None = None, since_ts: str | None = None):
         ws = PK._ws_name()
     except BaseException:  # noqa: BLE001 —— 认不出工作区就不按 ws 筛（册号带 volNN，混册只会多算页）
         ws = None
+    if ws:
+        from ..datastore import gitmode
+        repo = gitmode.local_repo(ws)
+        if repo is not None:
+            return _event_rows_repo(repo)
     col, val = ("rev", int(rev)) if rev is not None else ("ingested_at", str(since_ts))
     sel = "json_extract(target, '$.unit'), json_extract(target, '$.key'), json_extract(payload, '$.cell')"   # 只取要用的三项，不拉整条 payload
     with connect() as con:

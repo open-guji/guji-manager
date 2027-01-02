@@ -308,6 +308,11 @@ def _central_manual_cells(spec: dict) -> list[dict] | None:
             ws = find_ws([(r[0], r[1]) for r in cur.fetchall()], glob) if glob else None
             if ws is None:
                 return None
+            from ..datastore import gitmode
+            repo = gitmode.local_repo(ws)
+            if repo is not None:                  # 书仓为真源：钉在书仓文件里，中心库 verdicts 已无行
+                f = repo / MANUAL_CELLS_PATH
+                return [_j.loads(ln) for ln in f.read_text(encoding="utf-8").splitlines() if ln.strip()] if f.is_file() else []
             cur.execute("SELECT raw FROM verdicts WHERE ws = ? AND src_path = ?", (ws, MANUAL_CELLS_PATH))
             return [_j.loads(r[0]) for r in cur.fetchall()]
     except BaseException:  # noqa: BLE001

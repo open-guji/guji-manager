@@ -376,3 +376,52 @@ def test_guard_pipeline_read_blocks_git_ws(monkeypatch):
     gitmode.guard_pipeline_read("SELECT 1 FROM source_files WHERE ws = ?", ["wsA"], b)        # 登记表不算流水线表
     gitmode.guard_pipeline_read("SELECT * FROM pending_live WHERE ws = ?", ["wsA"], b)        # 网站表照读
     gitmode._GIT_WS_CACHE = None
+
+
+def test_recipe_and_manual_cells_read_repo_in_git_mode(tmp_path, monkeypatch):
+    """git 模式的书：交单预检的书层、手工切格钉读书仓文件，不问中心库。"""
+    (tmp_path / "workspace.yaml").write_text("id: wsX\nstorage: git\n")
+    (tmp_path / "config").mkdir()
+    (tmp_path / "config/book_defaults.yaml").write_text("params: {a: 1}\n")
+    (tmp_path / "books").mkdir()
+    (tmp_path / "books/01.yaml").write_text("params: {b: 2}\n")
+    mc = tmp_path / "feedback/verdicts/char-segmentation/manual-cells"
+    mc.mkdir(parents=True)
+    (mc / "items.jsonl").write_text('{"x": 1}\n\n{"x": 2}\n')
+    monkeypatch.setenv("GUJI_WORKSPACE", str(tmp_path))
+    from guji_manager.recompute import recipe as R
+    assert R.book_layers_db(None, "wsX", "01") == [["基础配置", {"a": 1}], ["册 yaml", {"b": 2}]]
+    assert R._file_raw(None, "wsX", "config/book_defaults.yaml") == "params: {a: 1}\n"
+    assert R._file_raw(None, "wsX", "nope") is None
+    assert R._RepoShaMap(tmp_path).get("nope") is None
+
+
+def test_auto_pages_event_rows_from_repo(tmp_path, monkeypatch):
+    """git 书：auto_pages 的「哪些页有新裁定」读书仓 events／rulings，不问中心库 events。"""
+    (tmp_path / "feedback/events").mkdir(parents=True)
+    (tmp_path / "feedback/events/a.jsonl").write_text(
+        '{"target": {"unit": "cell", "key": "03:5:2"}, "payload": {"cell": "03:5:2:1"}}\nbad\n')
+    from guji_manager.jobs import auto_pages as AP
+    assert AP._event_rows_repo(tmp_path) == [({"unit": "cell", "key": "03:5:2"}, {"cell": "03:5:2:1"})]
+
+
+def test_refuse_d1_book_push(tmp_path):
+    from guji_manager import cli_db
+    (tmp_path / ".central.json").write_text('{"ws": "988gxxxx", "branch": "main"}')
+    with pytest.raises(SystemExit):
+        cli_db._refuse_d1_book(tmp_path, "push")
+    (tmp_path / ".central.json").write_text('{"ws": "glyphlib-wyg-v1", "branch": "main"}')
+    cli_db._refuse_d1_book(tmp_path, "push")         # 共享库照旧
+    (tmp_path / ".central.json").unlink()
+    cli_db._refuse_d1_book(tmp_path, "push")         # 没有标记（git 书仓等）不管
+
+
+def test_refuse_new_d1_book_init(tmp_path):
+    from guji_manager import cli_db
+    (tmp_path / "workspace.yaml").write_text("id: 988gnew\nname: x\n")
+    with pytest.raises(SystemExit):
+        cli_db._refuse_new_d1_book(tmp_path)
+    (tmp_path / "workspace.yaml").write_text("id: 988gnew\nstorage: git\n")
+    cli_db._refuse_new_d1_book(tmp_path)
+    (tmp_path / "workspace.yaml").write_text("id: glyphlib-x-v1\n")
+    cli_db._refuse_new_d1_book(tmp_path)
