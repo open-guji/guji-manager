@@ -950,6 +950,17 @@ CONFIG_WARN: dict[str, str] = {}      # 书配置只拉到一部分的书（不�
 def fetch_book_config(ws: str, state: Path, home: str = "data-home") -> str | None:
     """只读拉该书的书层配置（config/book_defaults.yaml、books/*.yaml，约 4 秒、几百 KB）到数据目录，返回数据目录；拉不到返回 None。"""
     import os
+    # 书仓为真源（git 模式）的书：config/、books/ 已迁进书仓、中心库里的行已清，从中心库拉会 MaterializeError（01-01、01-02 夜跑 8 本书因此失败）。
+    # 改从书仓稀疏克隆 config/ 与 books/（要书仓读令牌：gitmode.TOKEN_ENV；没有就让 GitModeError 抛出去，记进 failed，不当「0 条码位」算）。
+    try:
+        from guji_manager.datastore import archived as _archived, gitmode as _gitmode
+        _is_git = ws in _archived.git_books()
+    except Exception:  # noqa: BLE001 —— 读不到登记就按老路（中心库）走
+        _is_git = False
+    if _is_git:
+        dst = state / home / "gitcfg" / ws
+        _gitmode.lender_copy(ws, dst, paths=("config", "books"))
+        return str(dst) if dst.is_dir() else None
     # 用本脚本自己的数据目录：执行机上 ~/.guji-data 是各会话共用的，别人改了书配置没推，拉取就拒绝（12-27 10:31Z 首跑后汉书、全唐文因此失败）
     os.environ["GUJI_DATA_HOME"] = str(state / home)
     import shutil
