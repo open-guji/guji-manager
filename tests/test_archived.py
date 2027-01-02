@@ -166,11 +166,27 @@ def test_gate_git_book_prepares_repo_with_token(monkeypatch, tmp_path):
     monkeypatch.setattr(CS, "q", lambda db, sql, params=(): [{"dir": "w1-book"}])
     monkeypatch.setattr(gitmode, "clone_or_pull", lambda d, repo: d)
     monkeypatch.setattr(gitmode, "check_push_access", lambda d: None)
+    from guji_manager import cli_db
+    called = []
+    monkeypatch.setattr(cli_db, "git_prepare_workspace", lambda d: called.append(("prepare", d)) or {})
     monkeypatch.delenv("GUJI_WORKSPACE", raising=False)
     assert L.gate("g1") == ""
+    assert [c[0] for c in called] == ["prepare"]
     assert os.environ["GUJI_WORKSPACE"] == str(tmp_path / "repos" / "w1-book")
     assert L.gate("other") == ""
     assert "GUJI_WORKSPACE" not in os.environ
     monkeypatch.setattr(gitmode, "check_push_access", lambda d: (_ for _ in ()).throw(gitmode.GitModeError("403")))
     assert "书仓准备失败" in L.gate("g1")
     assert "GUJI_WORKSPACE" not in os.environ
+
+
+def test_git_books_knows_both_names():
+    class C:
+        def execute(self, *_a, **_k):
+            class R:
+                def fetchall(self_):
+                    return [("git_ws:beixing-guben",), ("git_ws:988g1tl8u9",)]
+            return R()
+    from guji_manager.datastore import archived
+    out = archived.git_books(C())
+    assert {"beixing-guben", "988g7gsqhd", "988g1tl8u9"} <= out
