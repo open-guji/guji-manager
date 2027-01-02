@@ -31,6 +31,7 @@ def _wire(monkeypatch, tmp_path, fetch):
     monkeypatch.setattr("guji_manager.datastore.packs.fetch_products", fetch)
     monkeypatch.setattr("guji_manager.online_lists.ident", lambda book, ws=None: ("988x", "05"))
     monkeypatch.setattr("guji_manager._cv.eval_read_stats", S(read_stats=lambda d: {("read_3a", "same_rate"): S(value=0.5, unit="rate", text="", detail=None)}), raising=False)
+    monkeypatch.setattr(RP, "_borrow_rows", lambda *a: [])
     monkeypatch.setattr(RP, "write", lambda rs: wrote.extend(rs))
     monkeypatch.delenv("GUJI_READ_PROGRESS", raising=False)
     return RP, wrote
@@ -56,3 +57,19 @@ def test_on_promote_never_raises(monkeypatch, tmp_path, capsys):
     RP, wrote = _wire(monkeypatch, tmp_path, boom)
     RP.on_promote("05", "lbl", "/ws")
     assert not wrote and "标 main 不受影响" in capsys.readouterr().err
+
+
+def test_hook_is_registered():
+    """入口点真的登记了：2027-01-01 写好钩子却漏登 pyproject，标 main 后一次也没跑过。"""
+    import tomllib
+    from pathlib import Path
+    conf = tomllib.loads((Path(__file__).resolve().parents[1] / "pyproject.toml").read_text(encoding="utf-8"))
+    eps = conf["project"]["entry-points"]["guji.post_promote"]
+    assert "guji_manager.eval.read_progress:on_promote" in eps.values()
+
+
+def test_borrow_behind():
+    from guji_manager.eval.read_progress import borrow_behind
+    ws = ["glyphlib-qkp-v1", "glyphlib-wyg-v1", "glyphlib-wenyuange-v2", "988x"]
+    assert borrow_behind(["glyphlib-wyg-v1"], ws) == [("glyphlib-wyg-v1", "glyphlib-wenyuange-v2")]      # 改过名的族算同一条版本线
+    assert borrow_behind(["glyphlib-qkp-v1", "glyphlib-wenyuange-v2", "995ejelvk0"], ws) == []

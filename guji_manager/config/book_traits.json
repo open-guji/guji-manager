@@ -497,6 +497,13 @@
   "988mhdsvsz": {
    "name": "康熙字典",
    "traits": {
+    "seg.trait_p_fit": {
+     "value": "不适用",
+     "source": "CV3 2027-01-01 看图：05 册随机抽 3d 概率 0.39 那一带 48 格，字框真坏 2 格（约 4%）；0.071 那一带 24 格坏 0",
+     "date": "2027-01-01",
+     "measured_at": "2027-01-01",
+     "basis": "3d 分带校准表 gold-random v1（史記 42、脉经 1、全唐文 053）；康熙的书名墨框、圈号和邻列笔画被当成带进邻字，高分多是误报"
+    },
     "publish.state": {
      "value": "0.x",
      "source": "GM4 12-27 全面审查设计稿 §3（ai-team domain/GM/GM4/性质驱动-后续项-1227.md 所述；book-text dev ec375923 实测）",

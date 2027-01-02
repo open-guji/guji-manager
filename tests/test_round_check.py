@@ -151,6 +151,18 @@ def test_pending_facts_and_rows(tmp_path):
     assert rows["046:1:1:2"]["层"] == "3 形近字组" and rows["046:1:1:4"]["层"] == "1 切分"
 
 
+def test_pending_facts_reads_alt_columns(tmp_path):
+    """收尾改用备选切法的列：库候选取 `alt_columns`，不取主切法同号的邻格（CV3 2027-01-01）。"""
+    root = tmp_path / "046"
+    _page(root, "seed_admit", {"alt_cols": [1], "columns": [{"col": 1, "chars": [
+        {"id": "046:1:1:2", "char": "己", "admit": False, "doubts": []}]}]})
+    _page(root, "glyph_match", {
+        "columns": [{"col": 1, "chars": [{"id": "046:1:1:2", "candidates": [["鄰", 0.99]]}]}],
+        "alt_columns": [{"col": 1, "chars": [{"id": "046:1:1:2", "candidates": [["己", 0.96]]}]}]})
+    _n, facts = RC.pending_facts(tmp_path, "046")
+    assert (facts["046:1:1:2"]["top"], facts["046:1:1:2"]["cov"]) == ("己", 0.96)
+
+
 def test_lib_counter(tmp_path):
     p = tmp_path / "exemplars.jsonl"
     p.write_text('{"char":"天"}\n{"char":"天"}\n\n{"char":"地"}\n', encoding="utf-8")

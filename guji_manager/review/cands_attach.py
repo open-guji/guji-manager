@@ -214,6 +214,31 @@ def _pull_source(book: str, log=None) -> bool:
         return False
 
 
+def trait_p(book: str, ctx, page: int) -> dict[str, dict[str, float]]:
+    """本页 3d `cell_traits` 里**有校准来源**的概率 → `{格 id: {defect, foreign}}`（`evidence.calibrated_keys` 点名的键，其余原始分不抄）。
+
+    `defect`＝字框坏的概率，`foreign`＝带进邻字或框线的概率，都是分带平均（来源 `evidence.p_src`）。进卡的 `cands.p_map`，让审的人知道
+    这格可能是切坏了，不是字认不出。换了备选切法的列读备选那份。没跑 3d、读不到产物＝空；校准表量过不准的书（书性质
+    `seg.trait_p_fit`，现只有康熙字典：报 0.39 的格实际只坏约 4%）也是空。"""
+    if ctx is None:
+        return {}
+    from ..book_policy import behavior
+    from ..col_leak import ws_id
+    if behavior(ws_id())["cands.trait_p_off"]:        # 认不出工作区（测试、离线小工具）是空串，按缺省写
+        return {}
+    try:
+        recs = alt_product(book, ctx, "cell_traits", page).by_id()
+    except Exception:  # noqa: BLE001 — 本页没有 3d 产物：不写 p_map
+        return {}
+    out = {}
+    for i, r in recs.items():
+        ev = r.evidence or {}
+        pm = {k: round(float(ev["p_map"][k]), 4) for k in ev.get("calibrated_keys") or [] if k in (ev.get("p_map") or {})}
+        if pm:
+            out[i] = pm
+    return out
+
+
 def cands_for_cards(book: str, cards: list[dict], *, ctx, w: float = 0.005,
                     image_cache=None, log: Callable[[str], None] | None = None,
                     ocr_fuse: float | None = None) -> dict[str, dict]:
@@ -253,6 +278,7 @@ def cands_for_cards(book: str, cards: list[dict], *, ctx, w: float = 0.005,
         by += f" carve={carve_name}"
     out: dict[str, dict] = {}
     texts: dict[int, dict] = {}
+    traits: dict[int, dict] = {}
     no_img = 0
     no_img_ids: list[str] = []
     no_img_why: dict[str, list[str]] = {}
@@ -318,7 +344,11 @@ def cands_for_cards(book: str, cards: list[dict], *, ctx, w: float = 0.005,
         left, right = texts[page].get(c["id"], ("", ""))
         res = cands_for_cells(c, cand50, fam_of, left, right, lm=lm, fuse=CF.fuse, w=w, by=by, ocr=ocr_by,
                              carve=carve, carve_topk=carve_k)
-        out[c["id"]] = res or empty_cands(WHY_NONE, by)
+        out[c["id"]] = res = res or empty_cands(WHY_NONE, by)
+        if page not in traits:
+            traits[page] = trait_p(book, ctx, page)
+        if traits[page].get(c["id"]):
+            res["p_map"] = traits[page][c["id"]]
         if log and (i + 1) % 100 == 0:
             log(f"cands：{i + 1}/{len(cards)} 格")
     if log and no_img:
