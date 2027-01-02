@@ -359,3 +359,23 @@ def test_git_network_ops_use_workspace_token(tmp_path, monkeypatch):
     seen.clear()
     gitmode._git(tmp_path, "fetch", "-q", "origin", check=False)
     assert not any("extraheader" in a for a in seen[0])
+
+
+def test_guard_pipeline_read_blocks_git_ws(monkeypatch):
+    """书仓为真源的书读流水线表＝读错地方：报错不回空；不碰这些表、别的书、放行开关都不拦。"""
+    gitmode._GIT_WS_CACHE = None
+    class B:
+        def _post(self, body, retry):
+            return {"rows": [["git_ws:wsA"]]}
+    b = B()
+    monkeypatch.delenv("GUJI_ALLOW_D1_PIPELINE_READ", raising=False)
+    with pytest.raises(gitmode.GitModeError):
+        gitmode.guard_pipeline_read("SELECT raw FROM events WHERE ws = ? AND stream = 'x'", ["wsA"], b)
+    with pytest.raises(gitmode.GitModeError):
+        gitmode.guard_pipeline_read("SELECT 1 FROM uid_ledger WHERE ws = ? AND src_path IN (SELECT value FROM json_each(?))", ["wsA", '["a"]'], b)
+    gitmode.guard_pipeline_read("SELECT raw FROM events WHERE ws = ?", ["wsB"], b)            # 中心库模式的书照读
+    gitmode.guard_pipeline_read("SELECT 1 FROM source_files WHERE ws = ?", ["wsA"], b)        # 登记表不算流水线表
+    gitmode.guard_pipeline_read("SELECT * FROM pending_live WHERE ws = ?", ["wsA"], b)        # 网站表照读
+    monkeypatch.setenv("GUJI_ALLOW_D1_PIPELINE_READ", "1")
+    gitmode.guard_pipeline_read("SELECT raw FROM events WHERE ws = ?", ["wsA"], b)
+    gitmode._GIT_WS_CACHE = None
