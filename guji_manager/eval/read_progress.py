@@ -25,6 +25,8 @@ LABELS = {
     "cells": "格数", "same_rate": "same 占比", "unsure_rate": "unsure 占比", "diff_rate": "diff 占比",
     "ref_disagree_rate": "same 与参校字不符率", "trigger_rate": "触发格占比", "ran_rate": "跑了的格占比",
     "empty_rate": "跑了但候选为空占比", "cands_n_mean": "平均候选数", "has_p_rate": "带校准 p 的格占比",
+    "top1_disagree_rate": "放行格库首位与定字不符率", "strong_conflict": "库很有把握却与定字不符的格数",
+    "vote_exemplars": "当过库首位的刻例数", "vote_suspect": "疑似标错的刻例数", "borrow_behind": "借的共享库不是最新版",
 }
 
 
@@ -53,7 +55,7 @@ def rows(stats: dict, book: str, vol: str) -> list[tuple]:
 
 def write(rs: list[tuple]) -> int:
     from .._cv import connect
-    with connect() as conn:
+    with connect() as conn, conn.transaction():          # 攒成一批写：一册近 200 行，逐行写要一分半
         for sec, (title, sort) in SECTIONS.items():
             conn.execute("INSERT INTO progress.section (section, title, owner, description, sort) VALUES (%s, %s, %s, %s, %s) "
                          "ON CONFLICT (section) DO UPDATE SET title = excluded.title",
@@ -66,7 +68,45 @@ def write(rs: list[tuple]) -> int:
 
 
 #: read_stats 要读的步（参校字给 3a 算「same 与参校不符率」）
-STEPS = ["glyph_match", "align_ref", "glyph_near", "glyph_candidate", "cell_traits", "glyph_vis", "glyph_analyzer", "char_index", "cell_shrink"]
+STEPS = ["glyph_match", "align_ref", "glyph_near", "glyph_candidate", "cell_traits", "glyph_vis", "glyph_analyzer", "char_index", "cell_shrink",
+         "char_decide"]          # char_decide：定字（刻例投票、强冲突）与备选切法列
+
+
+#: 共享刻例库改过名的族：旧族 → 新族（同一套字形，看作同一条版本线；见 `ops/group_config.py` 文首）
+LIB_FAMILY_RENAMED = {"glyphlib-wyg": "glyphlib-wenyuange"}
+
+
+def _lib_version(name: str) -> tuple[str, int] | None:
+    m = re.fullmatch(r"(glyphlib-.+)-v(\d+)", name or "")
+    return (LIB_FAMILY_RENAMED.get(m[1], m[1]), int(m[2])) if m else None
+
+
+def borrow_behind(borrowed: list[str], all_ws: list[str]) -> list[tuple[str, str]]:
+    """借的共享刻例库里有更新版的：[(在借的, 最新的)]。换借库会让这册从 3a 起过期，所以只报数，等这册重跑时一并换。"""
+    newest: dict[str, tuple[int, str]] = {}
+    for w in all_ws:
+        v = _lib_version(w)
+        if v:
+            newest[v[0]] = max(newest.get(v[0], (0, "")), (v[1], w))
+    out = []
+    for b in borrowed:
+        v = _lib_version(b)
+        if v and newest.get(v[0], (0, ""))[0] > v[1]:
+            out.append((b, newest[v[0]][1]))
+    return out
+
+
+def _borrow_rows(bid: str, vol: str) -> list[tuple]:
+    import yaml
+    from .._cv import connect
+    with connect() as conn:
+        raw = conn.execute("SELECT raw FROM workspaces WHERE ws = %s", (bid,)).fetchone()
+        libs = [r[0] for r in conn.execute("SELECT ws FROM workspaces WHERE ws LIKE 'glyphlib-%%'").fetchall()]
+    conf = (yaml.safe_load(raw[0] or "") or {}) if raw else {}
+    names = [x.get("from") if isinstance(x, dict) else str(x) for x in (conf.get("glyph_lib") or {}).get("borrow") or []]
+    bad = borrow_behind([n for n in names if n], libs)
+    return [(bid, vol, "read_lib", "borrow_behind", _label("borrow_behind"), len(bad), "count",
+             "、".join(f"{a} → {b}" for a, b in bad) or None, None, SECTIONS["read_lib"][1] + 9)]
 
 
 def from_pack(book: str, label: str, ws: str | None, *, do_write: bool = True) -> list[tuple]:
@@ -81,6 +121,11 @@ def from_pack(book: str, label: str, ws: str | None, *, do_write: bool = True) -
     with tempfile.TemporaryDirectory(prefix="guji-read-progress-") as td:
         fetch_products(book, Path(td), label, steps=STEPS)
         rs = rows(eval_read_stats.read_stats(Path(td) / book), bid, str(vol))
+    try:
+        rs += _borrow_rows(bid, str(vol))
+    except Exception as e:  # noqa: BLE001 —— 附带的一项，查不到不挡其余
+        import sys
+        print(f"（借库版本没查成：{type(e).__name__}: {e}）", file=sys.stderr)
     if do_write and rs:
         write(rs)
     return rs
