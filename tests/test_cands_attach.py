@@ -178,3 +178,21 @@ def test_alt_patch_key_of_real_cv_key():
     from guji_manager import _cv
     k = _cv.alt_patch_key("p0004c10s7a", frozenset({10}))
     assert k == "p0004c10s7alta"
+
+
+def test_trait_p_copies_only_calibrated_keys(monkeypatch):
+    """3d 校准过的概率进 p_map，原始分不进；没跑 3d 的页是空。"""
+    from types import SimpleNamespace as NS
+    rec = NS(evidence={"p_map": {"cut": 0.9, "defect": 0.39, "foreign": 0.19}, "calibrated_keys": ["defect", "foreign"]})
+    raw = NS(evidence={"p_map": {"cut": 0.9}, "calibrated": False})
+    monkeypatch.setattr(ca, "alt_product", lambda b, c, k, p: NS(by_id=lambda: {"b:1:2:3": rec, "b:1:2:4": raw}))
+    assert ca.trait_p("b", object(), 1) == {"b:1:2:3": {"defect": 0.39, "foreign": 0.19}}
+    def boom(*a): raise FileNotFoundError
+    monkeypatch.setattr(ca, "alt_product", boom)
+    assert ca.trait_p("b", object(), 1) == {} and ca.trait_p("b", None, 1) == {}
+    from guji_manager import col_leak
+    monkeypatch.setattr(ca, "alt_product", lambda b, c, k, p: NS(by_id=lambda: {"b:1:2:3": rec}))
+    monkeypatch.setattr(col_leak, "ws_id", lambda: "988mhdsvsz")       # 康熙：校准表量过不准，不写
+    assert ca.trait_p("b", object(), 1) == {}
+    monkeypatch.setattr(col_leak, "ws_id", lambda: "988g89tszv")
+    assert ca.trait_p("b", object(), 1)

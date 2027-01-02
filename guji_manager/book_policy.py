@@ -45,6 +45,7 @@ DEFAULTS: dict = {
     "seg_selfcheck.clip_edge_ink": None,  # 出单切坏自检：同字矮一截还要列端边线压墨≥它（None＝书没登记，调用方退回殿本口径）
     "col_leak.wide_window_skip": False,   # 超宽窗只读提示整册不报（列本来宽窄不齐的书）
     "seg_selfcheck.frame": None,          # 出单切坏自检：查不查带框（None＝没登记）
+    "cands.trait_p_off": False,          # 待审卡不写 3d 的「字框坏／带进邻字」概率（校准表在这本书上量过不准）
     "wenyi.correct_carve": True,          # 异义字对：刻本刻的字与文意不同时按文意改正、原刻字记校记（用户 12-29 01:58 PST 定）；关＝照旧按刻形拦
     "guard.exempt_groups": (),           # 「整理本对齐字＝机器字＝库首位」时库护栏豁免的字组（CV0 12-25 08:34Z 令：三史五组暂时全关＝空）          # AI 文意可改书文已有字（GUJI-886 未答，现无书开）
 }
@@ -57,7 +58,7 @@ KEY_CLASS: dict[str, str] = {
     "ref.kind": "declared", "ref.authority": "declared", "ref.source": "declared", "ref.align": "declared", "ref.diff_noise": "declared",
     "char.variant_policy": "declared", "publish.web": "declared",
     "write.lock": "declared", "write.lock_doc": "declared", "wenyi.registry_name": "declared", "seg.hint_flags": "declared", "swap.keep_text": "declared", "publish.image_path": "declared", "layout.grid": "declared", "layout.slots_per_col": "declared", "layout.jiazhu_rows": "declared", "set.group": "declared", "near.shared_models": "declared", "near.group_rule_scope": "declared", "layout.col_width_uneven": "measured",
-    "ref.align_measured": "measured", "ai.overwrite_verified": "measured", "uid.stable": "measured", "publish.state": "measured", "glyph.lib": "measured",
+    "seg.trait_p_fit": "measured", "ref.align_measured": "measured", "ai.overwrite_verified": "measured", "uid.stable": "measured", "publish.state": "measured", "glyph.lib": "measured",
     "carve.single_form": "declared", "carve.confirmed": "exception", "cv.floor_uidsync": "declared", "cv.floor_rerun": "declared", "char.fold_skip": "declared",
     "ref.coverage": "measured", "human.cover": "measured", "glyph.frozen_snapshot": "declared", "machine.top_quality": "measured", "text.jiazhu_density": "measured",
 }

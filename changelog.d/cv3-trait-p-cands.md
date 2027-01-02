@@ -1,0 +1,1 @@
+- PATCH（2027-01-01，CV3）：待审卡 `cands.p_map` 写 3d 校准过的「字框坏 `defect`／带进邻字 `foreign`」概率（现算候选时从 `cell_traits` 抄，不重跑、不进放行）。康熙字典不写：看图 48 格报 0.39 的只坏 2 格（书性质 `seg.trait_p_fit`＋规则 `R-trait-p-off`）。
