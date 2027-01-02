@@ -150,3 +150,27 @@ def test_new_tickets_charfix_counted_from_api_after_d1_move(monkeypatch):
     assert A.new_tickets(rec, con) == 3            # 表里 3 行、接口 2 条：取大，不是 5
     monkeypatch.setattr(WI, "fetch", lambda *a, **k: (_ for _ in ()).throw(SystemExit("down")))
     assert A.new_tickets(rec, con) is None         # 接口读不到：数不出来（不当 0，免得误报票减少）
+
+
+def test_gate_git_book_prepares_repo_with_token(monkeypatch, tmp_path):
+    """配了书仓令牌：git 书不再整本跳过，克隆书仓后把 GUJI_WORKSPACE 指它；下一本非 git 书的 gate 会清掉它。"""
+    import os
+    from guji_manager.datastore import gitmode
+    monkeypatch.setattr(L, "_GIT", {"g1"})
+    monkeypatch.setattr(L, "_ARCHIVED", {})
+    monkeypatch.setenv("GUJI_WORKSPACE_TOKEN", "t")
+    monkeypatch.setenv("GUJI_LAND_WEB_ROOT", str(tmp_path))
+    import guji_manager.card_state as CS
+    monkeypatch.setattr(CS, "_d1", lambda: object())
+    monkeypatch.setattr(CS, "ws_of", lambda db, b: "w1")
+    monkeypatch.setattr(CS, "q", lambda db, sql, params=(): [{"dir": "w1-book"}])
+    monkeypatch.setattr(gitmode, "clone_or_pull", lambda d, repo: d)
+    monkeypatch.setattr(gitmode, "check_push_access", lambda d: None)
+    monkeypatch.delenv("GUJI_WORKSPACE", raising=False)
+    assert L.gate("g1") == ""
+    assert os.environ["GUJI_WORKSPACE"] == str(tmp_path / "repos" / "w1-book")
+    assert L.gate("other") == ""
+    assert "GUJI_WORKSPACE" not in os.environ
+    monkeypatch.setattr(gitmode, "check_push_access", lambda d: (_ for _ in ()).throw(gitmode.GitModeError("403")))
+    assert "书仓准备失败" in L.gate("g1")
+    assert "GUJI_WORKSPACE" not in os.environ
