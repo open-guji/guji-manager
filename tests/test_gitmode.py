@@ -484,3 +484,20 @@ def test_repo_of_uses_registered_repo_not_d1_dir(monkeypatch):
     assert gitmode.repo_of("988g3f0wsu", "sjws") == "988g3f0wsu-shi-ji-wen-yuan-ge"
     assert gitmode.repo_of("beixing-guben", "x") == "988g7gsqhd-bei-xing-ri-lu-zhi-bu-zu-zhai"
     assert gitmode.repo_of("nobook00000", "fallback-dir") == "fallback-dir"       # 都没有才退回 dir
+
+
+def test_git_prepare_workspace_uses_prod_token_and_restores(tmp_path, monkeypatch):
+    """Actions 只给 GUJI_DATA_TOKEN_PROD：准备步骤进程内临时当 GUJI_DATA_TOKEN 用，用完还原。"""
+    import os
+    from guji_manager import cli_db, decisions_sync
+    seen = []
+    monkeypatch.delenv("GUJI_DATA_TOKEN", raising=False)
+    monkeypatch.delenv("GUJI_DATA_TOKEN_READ", raising=False)
+    monkeypatch.setenv("GUJI_DATA_TOKEN_PROD", "p")
+    monkeypatch.setattr(cli_db, "_git_refresh_shared", lambda d: seen.append(os.environ.get("GUJI_DATA_TOKEN")) or {})
+    monkeypatch.setattr(cli_db, "git_ensure_glyph_db", lambda d: {})
+    monkeypatch.setattr(cli_db, "_decisions_pull", lambda d, b: {})
+    monkeypatch.setattr(gitmode, "ignore_decisions", lambda d: None)
+    monkeypatch.setattr(decisions_sync, "require_decisions", lambda *a, **k: None)
+    cli_db.git_prepare_workspace(tmp_path)
+    assert seen == ["p"] and "GUJI_DATA_TOKEN" not in os.environ

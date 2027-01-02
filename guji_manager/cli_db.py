@@ -566,14 +566,25 @@ def git_prepare_workspace(ws_dir: Path) -> dict:
     from .datastore import gitmode
     from . import decisions_sync
     ws_dir = Path(ws_dir)
-    res = dict(_git_refresh_shared(ws_dir))
-    res["glyph"] = git_ensure_glyph_db(ws_dir)
-    gitmode.ignore_decisions(ws_dir)
-    res["decisions"] = _decisions_pull(ws_dir, _branch())
-    if res["decisions"].get("error") and not res["decisions"].get("skipped"):
-        raise gitmode.GitModeError(f"拉单字决定失败，书仓里的人裁不全，停下：{res['decisions']['error']}")
-    decisions_sync.require_decisions(ws_dir, branch=_branch())
-    return res
+    # Actions 的收单／land-web 步骤只给 GUJI_DATA_TOKEN_PROD（读令牌 GUJI_DATA_TOKEN_READ 可选），库客户端认 GUJI_DATA_TOKEN：
+    # 进程内临时补上，用完还原（不打印、不落盘）
+    old = os.environ.get("GUJI_DATA_TOKEN")
+    if not old:
+        alt = os.environ.get("GUJI_DATA_TOKEN_READ") or os.environ.get("GUJI_DATA_TOKEN_PROD")
+        if alt:
+            os.environ["GUJI_DATA_TOKEN"] = alt
+    try:
+        res = dict(_git_refresh_shared(ws_dir))
+        res["glyph"] = git_ensure_glyph_db(ws_dir)
+        gitmode.ignore_decisions(ws_dir)
+        res["decisions"] = _decisions_pull(ws_dir, _branch())
+        if res["decisions"].get("error") and not res["decisions"].get("skipped"):
+            raise gitmode.GitModeError(f"拉单字决定失败，书仓里的人裁不全，停下：{res['decisions']['error']}")
+        decisions_sync.require_decisions(ws_dir, branch=_branch())
+        return res
+    finally:
+        if not old:
+            os.environ.pop("GUJI_DATA_TOKEN", None)
 
 #: 跨书共享库（仍放中心库，01-02 Sheldon 还没定搬不搬）：这些工作区的 db push／sync 照旧
 SHARED_WS_PREFIXES = ("glyphlib-", "group-", "corpus-base", "pua-")
