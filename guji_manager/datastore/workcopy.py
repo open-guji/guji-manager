@@ -36,6 +36,7 @@ from typing import Callable
 from .._cv import _CENTRAL_NAME, CENTRAL_MARKER, borrowed_root, central_data_dir, central_marker, resolve_borrow
 from .scope import BLOB_TABLES, EVENT_TABLES, GS, TABLES, classify, known_event_ids, sha256
 from .. import waive as _waive
+from ..ops import glyphlib_retired as _retired
 from ..textid import WS_ALIAS
 
 SCOPE = ("books/", "feedback/", "review/", "config/", "corpus/", GS)
@@ -1187,6 +1188,19 @@ def frozen_lender_copy(src, name: str, branch: str, *, cache=None, bucket: str =
     return digest
 
 
+def _shared_lib_copy(src, name: str, branch: str, *, cache=None, bucket: str = "main") -> str:
+    """共享刻例库的只读副本，剔掉停用名单里的（``ops.glyphlib_retired``）→ 借库签名里的版本串 ``<rev>[~r<名单摘要>]``。
+
+    副本剔过的名单与现在的不同（名单改了，含删行）就丢掉记号重拉整份，再照新名单剔。"""
+    root = borrowed_root(name, branch)
+    want = _retired.digest(_retired.load())
+    if _retired.applied(root / GS) not in ("", want):
+        (root / BORROW_STATE).unlink(missing_ok=True)
+    rev, _ = readonly_copy(src, name, branch, (GS,), cache=cache, bucket=bucket)
+    _retired.apply(root / GS)
+    return f"{rev}~r{want}" if want else str(rev)
+
+
 def borrow_stores(src, ws_dir: Path, *, cache=None, bucket: str = "main") -> tuple[list[Path], list[str]]:
     """借来的字形库 → (目录列表, 签名)。签名变了才要重建 glyph.db。
 
@@ -1219,7 +1233,8 @@ def borrow_stores(src, ws_dir: Path, *, cache=None, bucket: str = "main") -> tup
                     if e in _arch.git_books():       # 被借库是书仓书：字形库账本在它的书仓里，中心库没有
                         rev = "git:" + _gm.lender_copy(e, borrowed_root(e, branch))
                     else:
-                        rev, _ = readonly_copy(src, e, branch, (GS,), cache=cache, bucket=bucket)
+                        rev = _shared_lib_copy(src, e, branch, cache=cache, bucket=bucket) if _retired.is_shared_lib(e) \
+                            else readonly_copy(src, e, branch, (GS,), cache=cache, bucket=bucket)[0]
                 except MaterializeError as ex:
                     if WS_ALIAS.get(e, e) in FROZEN_LENDERS:
                         rev = "frozen:" + frozen_lender_copy(src, e, branch, cache=cache, bucket=bucket)
