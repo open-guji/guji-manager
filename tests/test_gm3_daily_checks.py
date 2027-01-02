@@ -173,6 +173,23 @@ def test_fetch_book_config_drops_skeleton_state(tmp_path, monkeypatch):
     assert not (d / "x.yaml").exists()      # 骨架清过基线的缓存目录被删，重拉
 
 
+def test_fetch_book_config_git_mode_uses_book_repo(tmp_path, monkeypatch):
+    """书仓为真源的书：配置从书仓稀疏克隆 config/、books/，不走中心库 db pull（01-01／01-02 夜跑 8 本书 MaterializeError）。"""
+    import gm3_metrics_nightly as N
+    from guji_manager.datastore import archived, gitmode
+    seen = {}
+
+    def fake_copy(ws, root, *, paths=()):
+        seen["args"] = (ws, paths)
+        (root / "config").mkdir(parents=True)
+        return "abc"
+    monkeypatch.setattr(archived, "git_books", lambda conn=None: {"gw"})
+    monkeypatch.setattr(gitmode, "lender_copy", fake_copy)
+    d = N.fetch_book_config("gw", tmp_path)
+    assert seen["args"] == ("gw", ("config", "books"))
+    assert d and d.endswith("gitcfg/gw")
+
+
 def test_pending_no_reason_rows(monkeypatch):
     import sys, types
     import gm3_metrics_nightly as N
