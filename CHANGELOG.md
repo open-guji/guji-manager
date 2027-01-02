@@ -4,6 +4,11 @@
 
 ## [Unreleased]
 
+## [0.8.254] - 测试中
+
+- PATCH（1-01，Sheldon-C）：land-web workflow 备好 GUJI_WORKSPACE_TOKEN（PERSONAL_PROFILE_TOKEN）；land_web_loop 对 git 书仍整本跳过，未开启。
+- PATCH（1-01，Sheldon-C）：git 模式推拉书仓（`gitmode._git` 的 push／pull／fetch）用 GUJI_WORKSPACE_TOKEN：Actions 里环境变量带的 book-text extraheader（GH_FULL_ACCESS_TOKEN）对书仓只读，开收前的推送握手过了、收完真推却 403（康熙 v0.8.253 那趟「db sync 四次都失败」）。
+
 ## [0.8.253] - 2027-01-01
 
 > 发版说明：只带 #2631（git 书收单：开收前核推送权限、推库失败标红、**git 模式书仓认得出工作区号**）。0.8.252 及以前在 git 书上，收单补 route 的停落名单闸读 `.central.json` 失败、整批判「未知」跳过，汉书 164 格录入被卡。从 v0.8.252 起只 cherry-pick 这一笔，不带 dev 上当时 CI 红的别线提交。
